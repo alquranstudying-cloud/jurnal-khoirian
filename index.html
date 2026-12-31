@@ -135,8 +135,8 @@ function layarKode(email) {
   const b = h('button', { class: 'utama', type: 'submit' }, 'Masuk');
   gambar(h('form', { class: 'masuk', onsubmit: async e => { e.preventDefault(); b.disabled = true; s.textContent = '';
       try { terima(await kirim('masuk', { email, kode: k.value })); } catch (x) { s.textContent = x.message; b.disabled = false; } } },
-    h('h1', {}, 'Periksa email'), h('p', { style: 'margin-top:10px' }, 'Bila ' + email + ' sudah terdaftar, kode enam angka sudah dikirim ke sana. Kodenya berlaku 10 menit.'),
-    h('label', { for: 'kode' }, 'Kode masuk'), k, b, s, h('p', { class: 'dim', style: 'margin-top:14px' }, 'Belum ada? Periksa folder spam. Bila tetap tidak ada, hubungi musyrif untuk memastikan emailnya sudah terdaftar.'),
+    h('h1', {}, 'Masukkan kode'), h('p', { style: 'margin-top:10px' }, 'Kode enam angka hanya dikirim kalau ' + email + ' sudah terdaftar di Khoirian Class. Kodenya berlaku 10 menit.'),
+    h('label', { for: 'kode' }, 'Kode masuk'), k, b, s, h('p', { class: 'dim', style: 'margin-top:14px' }, 'Tidak ada kode yang masuk? Periksa folder spam. Kalau tetap tidak ada, mungkin emailnya salah tulis atau belum terdaftar. Tekan Ganti email, atau hubungi musyrif.'),
     h('button', { type: 'button', style: 'margin-top:12px', onclick: () => layarMasuk() }, 'Ganti email')), window.kodeContoh && window.kodeContoh(h, email));
   k.focus();
 }
