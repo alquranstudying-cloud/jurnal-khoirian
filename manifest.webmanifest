@@ -1,8 +1,8 @@
 {
-  "id": "/jurnal-amaliyah/",
-  "name": "Jurnal Amaliyah",
-  "short_name": "Jurnal",
-  "description": "Jurnal amaliyah Program PAI Khoirian Class untuk murid, wali, dan musyrif.",
+  "id": "/jurnal-khoirian/",
+  "name": "Jurnal Khoirian",
+  "short_name": "Jurnal Khoirian",
+  "description": "Jurnal harian Program PAI Khoirian Class untuk murid, wali, dan musyrif.",
   "lang": "id",
   "start_url": "./",
   "scope": "./",
