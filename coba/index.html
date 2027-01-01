@@ -92,6 +92,11 @@ const MailApp={sendEmail:o=>{SURAT.push(o)}};
 const _hex=n=>Array.from({length:n},()=>Math.floor(Math.random()*16).toString(16)).join('');
 const Utilities={DigestAlgorithm:{},Charset:{},getUuid:()=>_hex(8)+'-'+_hex(24),computeDigest:(a,t)=>t,base64EncodeWebSafe:t=>{let a=5381,b=52711;for(const c of t){a=(a*33^c.charCodeAt(0))>>>0;b=(b*31+c.charCodeAt(0))>>>0}return a.toString(36)+b.toString(36)+t.length},formatDate:(d,z,f)=>{const s=new Date(+d+7*36e5).toISOString();return f.length>10?s.slice(0,16).replace('T',' '):s.slice(0,10)}};
 
+const _TR=[];const ScriptApp={getProjectTriggers:()=>_TR.map(f=>({getHandlerFunction:()=>f})),newTrigger:f=>{const o={timeBased:()=>o,atHour:()=>o,everyDays:()=>o,inTimezone:()=>o,create:()=>_TR.push(f)};return o}};
+const ContentService={MimeType:{},createTextOutput:t=>({t,setMimeType(){return this}})};
+const _D={};let _dn=0;const DriveApp={getFolderById:id=>({getName:()=>'Rekaman',createFile:b=>{const i='d'+(++_dn);_D[i]=b;return{getId:()=>i}}}),getFileById:i=>({getBlob:()=>({getBytes:()=>_D[i].isi}),setTrashed(){delete _D[i]}})};
+Utilities.base64Decode=s=>({b:s});Utilities.newBlob=(x,mime,nama)=>({isi:x,mime,nama});Utilities.base64Encode=x=>x.b;
+
 /**
  * Jurnal Khoirian - Khoirian Class
  * Server aplikasi (Google Apps Script). Semua data ada di Google Sheet "Data Jurnal Khoirian PAI".
@@ -137,6 +142,9 @@ function siapkan() {
     ] : [];
     if (isi.length) s.getRange(2, 1, isi.length, KEPALA[n].length).setValues(isi);
   });
+  folder_().getName();       // memastikan folder rekaman bisa dibuka
+  pasangPengingat_();
+  console.log('Selesai. Lembar, folder rekaman, dan pengingat sudah siap.');
 }
 
 function kalenderAwal_() {
@@ -158,7 +166,9 @@ function kalenderAwal_() {
 
 /* ---------- Pintu untuk aplikasi ---------- */
 function doGet() {
-  return ContentService.createTextOutput('Server Jurnal Khoirian aktif.');
+  let drive = 'belum tersambung';
+  try { folder_().getName(); drive = 'tersambung'; } catch (e) { /* izin belum diberikan */ }
+  return ContentService.createTextOutput('Server Jurnal Khoirian aktif. Versi 2. Drive ' + drive + '.');
 }
 
 function doPost(e) {
@@ -173,6 +183,7 @@ function panggil(aksi, teks) {
     const d = JSON.parse(teks || '{}');
     const f = { mintaKode: mintaKode_, masuk: masuk_, profil: profil_, keluar: keluar_, muat: muat_, simpanHari: simpanHari_, simpanPekan: simpanPekan_, ringkas: ringkas_, perkembangan: perkembangan_ };
     Object.assign(f, AKSI_TAMBAHAN);
+    SIMPANAN = {};
     if (!Object.prototype.hasOwnProperty.call(f, aksi)) throw galat_('Permintaan tidak dikenal.');
     return JSON.stringify({ ok: true, isi: f[aksi](d) });
   } catch (e) {
@@ -382,7 +393,10 @@ function sheet_(n) {
   return SpreadsheetApp.openById(ID_SHEET).getSheetByName(n);
 }
 
-function baca_(n) {
+/** Setiap lembar cukup dibaca satu kali dalam satu permintaan. Simpanan dikosongkan setelah ada yang ditulis. */
+let SIMPANAN = {}, TERKUNCI = false;
+function baca_(n) { return SIMPANAN[n] = SIMPANAN[n] || bacaSheet_(n); }
+function bacaSheet_(n) {
   const v = sheet_(n).getDataRange().getDisplayValues(), k = v.shift();
   return v.map(function (b) { const o = {}; KEPALA[n].forEach(function (x) { const i = k.indexOf(x); o[x] = i < 0 ? '' : String(b[i]).trim(); }); return o; });
 }
@@ -398,14 +412,17 @@ function simpanBaris_(n, kunciKolom, o) {
   const r = s.getRange(i < 0 ? s.getLastRow() + 1 : i + 2, 1, 1, baris.length);
   r.setNumberFormat('@'); r.setValues([baris]);
   SpreadsheetApp.flush();
+  delete SIMPANAN[n];
 }
 
 /** Teks yang diawali = + - @ diberi spasi supaya tidak dibaca sebagai rumus oleh Sheet. */
 function aman_(v) { v = String(v); return /^[=+\-@']/.test(v) ? ' ' + v : v; }
 
 function kunci_(f) {
+  if (TERKUNCI) return f();
   const l = LockService.getScriptLock(); l.waitLock(20000);
-  try { return f(); } finally { l.releaseLock(); }
+  TERKUNCI = true; SIMPANAN = {};            // data dibaca ulang setelah giliran didapat
+  try { return f(); } finally { TERKUNCI = false; l.releaseLock(); }
 }
 
 function rapiEmail_(e) { return String(e || '').trim().toLowerCase(); }
@@ -417,33 +434,7 @@ function tambah_(t, n) { const p = t.split('-').map(Number), d = new Date(Date.U
 /* ========== Tugas, rekaman, tilawah, dan laporan bulanan ========== */
 const TINGKAT = ['Belum tampak', 'Mulai tampak', 'Tercapai', 'Mahir'];
 const BATAS_BERKAS = 15 * 1024 * 1024;      // ukuran rekaman paling besar
-// Jenis soal: singkat (bahasa Indonesia), arab (wajib bahasa Arab), pribadi, suara, video. Tidak ada pilihan ganda.
-const SOAL = {
-  'contoh': { materi: 'contoh', ke: 1, bagian: 'Jawaban suara', judul: 'Kenapa Belajar Ini?', tujuan: 'Menjelaskan alasan belajar dengan bahasa sendiri', soal: [
-    { j: 'suara', t: 'Untuk apa kita belajar? Jelaskan dengan suaramu sendiri, dan sebutkan satu doa dari Al-Qur’an.', b: 'Ilmu dipelajari untuk dipahami dan diamalkan, bukan hanya untuk nilai. Doanya: رَبِّ زِدْنِي عِلْمًا (QS. Thaha: 114).' }] },
-  '1-1': { materi: 1, ke: 1, bagian: 'Aqidah', judul: 'Enam Rukun Iman', tujuan: 'Menjelaskan enam rukun iman dengan bahasa sendiri', soal: [
-    { j: 'singkat', t: 'Sebutkan enam rukun iman secara berurutan tanpa melihat buku.', b: 'Allah, malaikat, kitab, rasul, hari akhir, dan qadar.' },
-    { j: 'arab', t: 'Tunjuk tiga benda di sekitarmu. Tulis dengan pola هَذَا …', b: 'Contoh: هَذَا كِتَابٌ. هَذَا قَلَمٌ. هَذَا بَابٌ.' },
-    { j: 'singkat', t: 'Di grup, teman-teman Ali mengejek seorang murid. Ali ikut diajak. Rukun iman mana yang membuat Ali menahan diri? Jelaskan alasannya.', b: 'Iman kepada malaikat dan hari akhir. Tulisan di grup juga perbuatan: malaikat mencatatnya, dan amal itu dihitung pada hari akhir.' },
-    { j: 'pribadi', t: 'Pilih satu rukun iman. Tulis satu sikap di rumah yang ingin kamu perbaiki karenanya.' }] },
-  '1-2': { materi: 1, ke: 2, bagian: 'Fikih', judul: 'Rukun Islam dan Tanda Baligh', tujuan: 'Menyebutkan rukun Islam dan mengenali kapan ibadah menjadi wajib', soal: [
-    { j: 'singkat', t: 'Seorang anak laki-laki genap 15 tahun hijriah dan belum pernah ihtilam. Apakah ia sudah baligh? Jelaskan.', b: 'Sudah. Genap 15 tahun hijriah adalah tanda baligh, dan satu tanda sudah cukup.' },
-    { j: 'arab', t: 'Lengkapi, lalu tulis kalimatnya dengan utuh: أَرْكَانُ الْإِسْلَامِ ………', b: 'أَرْكَانُ الْإِسْلَامِ خَمْسَةٌ.' },
-    { j: 'singkat', t: 'Hasan sudah baligh. Ia shalat hanya kalau disuruh ibunya. Apa yang perlu berubah?', b: 'Hasan bertanggung jawab sendiri atas shalatnya. Ia bisa memasang pengingat dan bersiap sebelum adzan.' },
-    { j: 'pribadi', t: 'Kewajiban apa yang masih sering harus diingatkan orang tua kepadamu? Tulis rencanamu untuk mengerjakannya sendiri.' }] },
-  '1-3': { materi: 1, ke: 3, bagian: 'Penerapan', judul: 'Jujur saat Sendirian', tujuan: 'Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari', soal: [
-    { j: 'singkat', t: 'Kenapa orang yang beriman tetap jujur walaupun tidak ada yang tahu?', b: 'Karena Allah melihatnya dan malaikat mencatat amalnya. Ia jujur karena iman, bukan karena takut ketahuan.' },
-    { j: 'arab', t: 'Kamu mengembalikan pena temanmu. Tulis kalimat yang kamu ucapkan kepadanya.', b: 'هَذَا لَكَ. Boleh ditambah: هَذَا قَلَمٌ.' },
-    { j: 'singkat', t: 'Kamu memecahkan gelas saat rumah kosong. Tulis kalimat yang kamu sampaikan kepada ibu.', b: 'Yang harus ada: menyebut kesalahannya, meminta maaf, dan menawarkan perbaikan.' },
-    { j: 'suara', t: 'Baca tiga kalimat hafalan ini beserta artinya.', baca: [['الصِّدْقُ يَهْدِي إِلَى الْبِرِّ.', 'Kejujuran mengantarkan kepada kebaikan.'], ['اللهُ يَرَانِي.', 'Allah melihatku.'], ['هَذَا لَكَ.', 'Ini milikmu.']], b: 'Dengarkan kelancaran bacaan dan ketepatan artinya.' }] },
-  '2-1': { materi: 2, ke: 1, bagian: 'Aqidah', judul: 'Hadits Jibril: Iman dan Ihsan', tujuan: 'Menjelaskan arti iman dan ihsan dengan bahasa sendiri', soal: [
-    { j: 'singkat', t: 'Tulis arti ihsan dengan bahasamu sendiri.', b: 'Beribadah dengan sebaik-baiknya karena merasa dilihat Allah.' },
-    { j: 'arab', t: 'Tulis ulang dengan هَذَا atau هَذِهِ di depannya: كِتَابٌ، سَاعَةٌ، بَابٌ، سَيَّارَةٌ', b: 'هَذَا كِتَابٌ. هَذِهِ سَاعَةٌ. هَذَا بَابٌ. هَذِهِ سَيَّارَةٌ.' },
-    { j: 'singkat', t: 'Musyrif bertanya, dan Hasan belum tahu jawabannya. Adab apa yang dicontohkan dalam hadits Jibril?', b: 'Berani berkata “aku belum tahu”. Saat ditanya kapan hari kiamat, Nabi menjawab bahwa yang ditanya tidak lebih tahu daripada yang bertanya.' },
-    { j: 'pribadi', t: 'Tulis satu ibadah yang ingin kamu perbaiki pekan ini, dan apa yang akan kamu ubah.' }] },
-  '9-2': { materi: 9, ke: 2, bagian: 'Fikih', judul: 'Praktik Wudhu', tujuan: 'Berwudhu dengan benar tanpa dituntun', soal: [
-    { j: 'video', t: 'Rekam wudhumu dari niat sampai membasuh kaki, tanpa dituntun.', ket: 'Arahkan kamera ke anggota wudhu, dan pastikan pakaian tetap menutup aurat. Orang tua boleh membantu merekam.', b: 'Semua fardhu harus ada dan berurutan: wajah, tangan sampai siku, kepala, lalu kaki sampai mata kaki.' }] }
-};
+const FOLDER_REKAMAN = '18Wj6N6urHx1Um3VBoW0OU1Qkm6dJ_IEC';   // folder "Rekaman Murid (Jurnal Khoirian)", tidak dibagikan
 const TULIS = ['singkat', 'arab', 'pribadi'];      // dijawab dengan mengetik, atau foto tulisan tangan
 Object.assign(KEPALA, {
   Buka: ['id', 'kode', 'waktu'],
@@ -472,6 +463,9 @@ function keadaan_(s, t, buka) {
   return h.indexOf('tunggu') >= 0 ? 'Menunggu musyrif' : 'Sudah dipahami';
 }
 
+function panduan_(q) { return [q.b, q.m].filter(Boolean).join(' '); }
+function adaArab_(v) { return (v.match(/[\u0621-\u064A]/g) || []).length > 1; }
+
 function daftarTugas_(d) {
   izin_(d, ['murid', 'wali', 'musyrif'], d.kode);
   const rek = baca_('Rekaman').filter(function (b) { return b.kode === d.kode; });
@@ -483,7 +477,7 @@ function daftarTugas_(d) {
         if (d.peran === 'wali' && q.j === 'pribadi') return { j: q.j, t: q.t, hasil: o.hasil };      // wali hanya melihat tandanya
         o.jawab = t.jawaban[i] || '';
         o.berkas = rek.some(function (b) { return b.id === id && b.no === String(i); });
-        if (d.peran === 'musyrif' || o.hasil === 'paham') o.b = q.b;                                 // panduan jawaban tidak dikirim sebelum diperiksa
+        if (d.peran === 'musyrif') o.b = panduan_(q); else if (o.hasil === 'paham') o.b = q.b;      // panduan jawaban tidak dikirim sebelum diperiksa
         return o;
       }) };
   });
@@ -493,32 +487,40 @@ function kirimTugas_(d) {
   izin_(d, ['murid'], d.kode);
   const s = soalDari_(d.id);
   if (!terbuka_(d.id, d.kode)) throw galat_('Tugas ini dibuka setelah pertemuan.');
-  const t = tugasMurid_(d.id, d.kode), j = d.jawaban || {};
-  s.soal.forEach(function (q, i) {
-    if (!(i in j) || t.hasil[i] === 'paham' || TULIS.indexOf(q.j) < 0) return;
-    const v = pendek_(j[i], 800); if (!v || (v === t.jawaban[i] && t.hasil[i])) return;
-    if (q.j === 'arab' && !/[\u0621-\u064A]{2}/.test(v)) throw galat_('Soal ' + (i + 1) + ' dijawab dengan bahasa Arab.');
-    t.jawaban[i] = v; t.hasil[i] = q.j === 'pribadi' ? 'tersimpan' : 'tunggu'; delete t.catatan[i];
+  const j = d.jawaban || {};
+  kunci_(function () {
+    const t = tugasMurid_(d.id, d.kode);
+    s.soal.forEach(function (q, i) {
+      if (!(i in j) || t.hasil[i] === 'paham' || TULIS.indexOf(q.j) < 0) return;
+      const v = pendek_(j[i], 800); if (!v || (v === t.jawaban[i] && t.hasil[i])) return;
+      if (q.j === 'arab' && !adaArab_(v)) throw galat_('Soal ' + (i + 1) + ' dijawab dengan bahasa Arab.');
+      t.jawaban[i] = v; t.hasil[i] = q.j === 'pribadi' ? 'tersimpan' : 'tunggu'; delete t.catatan[i];
+    });
+    simpanTugas_(d.id, d.kode, t, { waktu: waktu_(), musyrif_waktu: '' });
   });
-  simpanTugas_(d.id, d.kode, t, { waktu: waktu_(), musyrif_waktu: '' });
   return {};
 }
 function simpanTugas_(id, kode, t, lain) { tulis_('Tugas', ['id', 'kode'], Object.assign({ id: id, kode: kode, jawaban: JSON.stringify(t.jawaban), hasil: JSON.stringify(t.hasil), catatan: JSON.stringify(t.catatan) }, lain)); }
 
 function kirimRekaman_(d) {
   izin_(d, ['murid'], d.kode);
-  const q = soalDari_(d.id).soal[d.no], mime = String(d.mime || '').split(';')[0], data = String(d.data || '');
+  const s = soalDari_(d.id), q = s.soal[d.no], mime = String(d.mime || '').split(';')[0], data = String(d.data || '');
   if (!q || !terbuka_(d.id, d.kode)) throw galat_('Berkas ini tidak bisa dikirim.');
   if (!(q.j === 'video' ? /^video\/[\w.+-]+$/ : q.j === 'suara' ? /^(audio|video)\/[\w.+-]+$/ : /^image\/(jpeg|png|webp)$/).test(mime) || !data) throw galat_('Jenis berkasnya tidak cocok dengan soal ini.');
   if (data.length * 0.75 > BATAS_BERKAS) throw galat_('Rekamannya terlalu besar. Rekam langsung di aplikasi supaya ukurannya kecil.');
-  const t = tugasMurid_(d.id, d.kode);
-  if (t.hasil[d.no] === 'paham') throw galat_('Soal ini sudah dinyatakan dipahami.');
-  const lama = baca_('Rekaman').filter(function (b) { return b.id === d.id && b.no === String(d.no) && b.kode === d.kode; })[0];
-  const baru = simpanBerkas_(d.kode + ' ' + d.id + ' ' + waktu_().replace(':', '.'), mime, data);
-  tulis_('Rekaman', ['id', 'no', 'kode'], { id: d.id, no: String(d.no), kode: d.kode, berkas: baru, mime: mime, waktu: waktu_() });
-  if (lama) hapusBerkas_(lama.berkas);
-  t.hasil[d.no] = q.j === 'pribadi' ? 'tersimpan' : 'tunggu'; delete t.catatan[d.no];
-  simpanTugas_(d.id, d.kode, t, { waktu: waktu_(), musyrif_waktu: '' });
+  if (tugasMurid_(d.id, d.kode).hasil[d.no] === 'paham') throw galat_('Soal ini sudah dinyatakan dipahami.');
+  const nama = muridAktif_().filter(function (m) { return m.kode === d.kode; })[0].nama;
+  const jenis = q.j === 'video' ? 'video' : q.j === 'suara' ? 'suara' : 'foto soal ' + (Number(d.no) + 1);
+  const baru = simpanBerkas_([nama, 'Materi ' + s.materi + ' Pertemuan ' + s.ke, jenis, waktu_().replace(':', '.')].join(' - '), mime, data);
+  // Berkas diunggah dulu, lalu catatannya ditulis dalam satu kunci supaya tidak saling menimpa.
+  const lama = kunci_(function () {
+    const ada = baca_('Rekaman').filter(function (b) { return b.id === d.id && b.no === String(d.no) && b.kode === d.kode; })[0], t = tugasMurid_(d.id, d.kode);
+    tulis_('Rekaman', ['id', 'no', 'kode'], { id: d.id, no: String(d.no), kode: d.kode, berkas: baru, mime: mime, waktu: waktu_() });
+    t.hasil[d.no] = q.j === 'pribadi' ? 'tersimpan' : 'tunggu'; delete t.catatan[d.no];
+    simpanTugas_(d.id, d.kode, t, { waktu: waktu_(), musyrif_waktu: '' });
+    return ada;
+  });
+  if (lama) try { hapusBerkas_(lama.berkas); } catch (e) { console.error(e); }
   return {};
 }
 function ambilRekaman_(d) {
@@ -529,7 +531,7 @@ function ambilRekaman_(d) {
   return { mime: b.mime, data: bacaBerkas_(b.berkas), waktu: b.waktu };
 }
 // Berkas disimpan di folder Drive yang tidak dibagikan. Memutarnya selalu lewat pemeriksaan izin di atas.
-function folder_() { return DriveApp.getFolderById(atur_().folder_rekaman); }
+function folder_() { return DriveApp.getFolderById(atur_().folder_rekaman || FOLDER_REKAMAN); }
 function simpanBerkas_(nama, mime, data) { return folder_().createFile(Utilities.newBlob(Utilities.base64Decode(data), mime, nama)).getId(); }
 function bacaBerkas_(id) { return Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes()); }
 function hapusBerkas_(id) { DriveApp.getFileById(id).setTrashed(true); }
@@ -537,14 +539,20 @@ function hapusBerkas_(id) { DriveApp.getFileById(id).setTrashed(true); }
 /* ---------- Musyrif ---------- */
 function pertemuan_(d) {
   const z = izin_(d, ['musyrif'], null), m = z.murid.filter(function (x) { return z.kode.indexOf(x.kode) >= 0; }), buka = baca_('Buka'), til = baca_('Tilawah'), kol = baca_('Kolaborasi');
-  return { kini: kini_(atur_()), tugas: Object.keys(SOAL).map(function (id) { const s = SOAL[id];
+  const kini = kini_(atur_()), p = kalender_().filter(function (x) { return x.materi !== 'Libur' && x.mulai <= kini; }).pop();
+  return { kini: kini, materi: p ? Number(p.materi) : 1, tugas: Object.keys(SOAL).map(function (id) { const s = SOAL[id];
       return { id: id, materi: s.materi, ke: s.ke, bagian: s.bagian, judul: s.judul, buka: m.length > 0 && m.every(function (x) { return buka.some(function (b) { return b.id === id && b.kode === x.kode; }); }) }; }),
     murid: m.map(function (x) { const t = til.filter(function (b) { return b.kode === x.kode; }).map(function (b) { return b.tanggal; }).sort();
       return { kode: x.kode, nama: x.nama, kali: t.length, akhir: t.pop() || '', kolaborasi: kol.some(function (b) { return b.kode === x.kode; }) }; }).sort(function (a, b) { return a.akhir < b.akhir ? -1 : a.akhir > b.akhir ? 1 : 0; }) };
 }
 function bukaTugas_(d) {
   const z = izin_(d, ['musyrif'], null); soalDari_(d.id);
-  z.kode.forEach(function (k) { if (!terbuka_(d.id, k)) tulis_('Buka', ['id', 'kode'], { id: d.id, kode: k, waktu: waktu_() }); });
+  kunci_(function () {
+    const baru = z.kode.filter(function (k) { return !terbuka_(d.id, k); }).map(function (k) { return [d.id, k, waktu_()]; });
+    if (!baru.length) return;
+    const s = sheet_('Buka'), r = s.getRange(s.getLastRow() + 1, 1, baru.length, 3);
+    r.setNumberFormat('@'); r.setValues(baru); SpreadsheetApp.flush(); delete SIMPANAN.Buka;
+  });
   return {};
 }
 /** Satu kartu untuk satu tugas satu murid, supaya musyrif memeriksa sekali jalan. */
@@ -553,20 +561,44 @@ function antrean_(d) {
   return baca_('Tugas').filter(function (b) { return z.kode.indexOf(b.kode) >= 0 && SOAL[b.id] && !b.musyrif_waktu; }).map(function (b) {
     const h = urai_(b.hasil), j = urai_(b.jawaban), s = SOAL[b.id];
     return { id: b.id, kode: b.kode, nama: z.murid.filter(function (m) { return m.kode === b.kode; })[0].nama, materi: s.materi, ke: s.ke, judul: s.judul, waktu: b.waktu,
-      butir: s.soal.map(function (q, i) { return { no: i, j: q.j, t: q.t, b: q.b, jawab: j[i] || '', hasil: h[i] || '', berkas: rek.some(function (r) { return r.id === b.id && r.kode === b.kode && r.no === String(i); }) }; }).filter(function (q) { return q.hasil === 'tunggu' || q.hasil === 'tersimpan'; }) };
+      butir: s.soal.map(function (q, i) { return { no: i, j: q.j, t: q.t, b: panduan_(q), jawab: j[i] || '', hasil: h[i] || '', berkas: rek.some(function (r) { return r.id === b.id && r.kode === b.kode && r.no === String(i); }) }; }).filter(function (q) { return q.hasil === 'tunggu' || q.hasil === 'tersimpan'; }) };
   }).filter(function (x) { return x.butir.length; }).sort(function (a, b) { return a.waktu < b.waktu ? -1 : 1; });
 }
 function periksa_(d) {
   izin_(d, ['musyrif'], d.kode);
-  const s = soalDari_(d.id).soal, t = tugasMurid_(d.id, d.kode), b = d.butir || {}, no = Object.keys(b);
+  const s = soalDari_(d.id).soal, b = d.butir || {}, no = Object.keys(b);
   if (!no.length) throw galat_('Belum ada hasil yang dipilih.');
-  no.forEach(function (i) {
-    if (!s[i] || !t.hasil[i]) throw galat_('Tidak ada jawaban yang bisa diperiksa.');
-    if (s[i].j !== 'pribadi') { if (['paham', 'ulang'].indexOf(b[i].hasil) < 0) throw galat_('Pilih hasil untuk semua soal.'); t.hasil[i] = b[i].hasil; }
-    t.catatan[i] = pendek_(b[i].catatan, 400);
+  kunci_(function () {
+    const t = tugasMurid_(d.id, d.kode);
+    no.forEach(function (i) {
+      if (!s[i] || !t.hasil[i]) throw galat_('Tidak ada jawaban yang bisa diperiksa.');
+      if (s[i].j !== 'pribadi') { if (['paham', 'ulang'].indexOf(b[i].hasil) < 0) throw galat_('Pilih hasil untuk semua soal.'); t.hasil[i] = b[i].hasil; }
+      t.catatan[i] = pendek_(b[i].catatan, 400);
+    });
+    simpanTugas_(d.id, d.kode, t, { musyrif_waktu: waktu_() });
   });
-  simpanTugas_(d.id, d.kode, t, { musyrif_waktu: waktu_() });
   return {};
+}
+
+/** Dijalankan setiap hari sekitar pukul 20.00: mengabari musyrif lewat email bila ada tugas yang menunggu. */
+function kabariMusyrif() {
+  SIMPANAN = {};
+  const murid = muridAktif_(), tunggu = baca_('Tugas').filter(function (b) { return SOAL[b.id] && !b.musyrif_waktu; }), untuk = {};
+  baca_('Pengguna').forEach(function (b) {
+    if (b.aktif.toLowerCase() !== 'ya' || b.peran.toLowerCase() !== 'musyrif') return;
+    const e = rapiEmail_(b.email), k = kodeDari_(b, murid);
+    untuk[e] = (untuk[e] || []).concat(k);
+  });
+  Object.keys(untuk).forEach(function (e) {
+    const t = tunggu.filter(function (b) { return untuk[e].indexOf(b.kode) >= 0; });
+    if (!t.length) return;
+    const baris = t.map(function (b) { return '- ' + murid.filter(function (m) { return m.kode === b.kode; })[0].nama + ': Materi ' + SOAL[b.id].materi + ' Pertemuan ' + SOAL[b.id].ke; });
+    MailApp.sendEmail({ to: e, name: 'Khoirian Class', subject: t.length + ' tugas menunggu diperiksa', body: 'Assalamu\'alaikum.\n\nTugas yang menunggu diperiksa:\n' + baris.join('\n') + '\n\nBuka Jurnal Khoirian, lalu pilih Periksa:\nhttps://bit.ly/jurnalkhoirian\n\nKhoirian Class' });
+  });
+}
+function pasangPengingat_() {
+  if (ScriptApp.getProjectTriggers().some(function (x) { return x.getHandlerFunction() === 'kabariMusyrif'; })) return;
+  ScriptApp.newTrigger('kabariMusyrif').timeBased().atHour(20).everyDays(1).inTimezone('Asia/Jakarta').create();
 }
 
 /* ---------- Tilawah ---------- */
@@ -611,6 +643,269 @@ function simpanBulanan_(d) {
   return {};
 }
 
+/* ========== Soal 17 materi, empat soal setiap pertemuan ==========
+   j: jenis soal, t: pertanyaan, b: jawaban yang diharapkan, m: catatan untuk musyrif, ket: petunjuk, baca: kalimat yang dibaca */
+const SOAL = {
+  '1-1': {"materi": 1, "ke": 1, "bagian": "Aqidah", "judul": "Enam Rukun Iman", "tujuan": "Menjelaskan enam rukun iman dan arti iman kepada Allah dengan bahasa sendiri", "soal": [
+    {"j": "singkat", "t": "Sebutkan enam rukun iman secara berurutan tanpa melihat buku.", "b": "Allah, malaikat, kitab, rasul, hari akhir, dan qadar."},
+    {"j": "arab", "t": "Tunjuk tiga benda di sekitarmu. Tulis dengan pola هَذَا …", "b": "Contoh: هَذَا كِتَابٌ. هَذَا قَلَمٌ. هَذَا بَابٌ.", "m": "Bila murid menyebut kata perempuan, misalnya سَاعَةٌ, katakan bahwa kata itu dipelajari pada Materi 2."},
+    {"j": "singkat", "t": "Di grup percakapan, teman-teman Ali mengejek seorang murid. Ali ikut diajak. Rukun iman mana yang membuat Ali menahan diri? Jelaskan alasannya.", "b": "Iman kepada malaikat dan hari akhir. Tulisan di grup juga perbuatan. Malaikat mencatatnya, dan amal itu dihitung pada hari akhir."},
+    {"j": "pribadi", "t": "Pilih satu rukun iman. Tulis satu sikap di rumah yang ingin kamu perbaiki karenanya.", "b": "Pastikan sikapnya jelas dan bisa dikerjakan di rumah."}]},
+  '1-2': {"materi": 1, "ke": 2, "bagian": "Fikih", "judul": "Rukun Islam dan Tanda Baligh", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Seorang anak laki-laki berusia 15 tahun hijriah dan belum pernah ihtilam. Apakah ia sudah baligh? Jelaskan.", "b": "Sudah. Genap 15 tahun hijriah adalah tanda baligh, dan satu tanda sudah cukup."},
+    {"j": "arab", "t": "Lengkapi: أَرْكَانُ الْإِسْلَامِ ………", "b": "أَرْكَانُ الْإِسْلَامِ خَمْسَةٌ."},
+    {"j": "singkat", "t": "Hasan sudah baligh. Ia shalat hanya kalau disuruh ibunya. Apa yang perlu berubah?", "b": "Hasan bertanggung jawab atas shalatnya sendiri. Setelah baligh, kewajiban berlaku atas dirinya. Ia bisa memasang pengingat dan menyiapkan diri sebelum adzan."},
+    {"j": "pribadi", "t": "Kewajiban apa yang masih sering harus diingatkan orang tua kepadamu? Tulis rencanamu untuk mengerjakannya sendiri."}]},
+  '1-3': {"materi": 1, "ke": 3, "bagian": "Penerapan", "judul": "Jujur saat Sendirian", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Kenapa orang yang beriman tetap jujur walaupun tidak ada yang tahu?", "b": "Karena Allah melihatnya dan malaikat mencatat amalnya. Ia jujur karena iman, bukan karena takut ketahuan."},
+    {"j": "arab", "t": "Kamu mengembalikan pena temanmu. Tulis kalimat yang kamu ucapkan dalam bahasa Arab.", "b": "هَذَا لَكَ. Boleh ditambah: هَذَا قَلَمٌ."},
+    {"j": "singkat", "t": "Kamu memecahkan gelas saat rumah kosong. Tulis kalimat yang kamu sampaikan kepada ibu.", "b": "Yang harus ada: menyebut kesalahannya, meminta maaf, dan menawarkan perbaikan.", "m": "Jawaban terbuka."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["الصِّدْقُ يَهْدِي إِلَى الْبِرِّ.", "Kejujuran mengantarkan kepada kebaikan."], ["اللهُ يَرَانِي.", "Allah melihatku, juga saat tidak ada orang yang melihat."], ["هَذَا لَكَ.", "Ini milikmu. Yang bukan milik kita dikembalikan."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '2-1': {"materi": 2, "ke": 1, "bagian": "Aqidah", "judul": "Hadits Jibril: Iman dan Ihsan", "tujuan": "Menjelaskan enam rukun iman dan arti iman kepada Allah dengan bahasa sendiri", "soal": [
+    {"j": "singkat", "t": "Tulis arti ihsan dengan bahasamu sendiri.", "b": "Beribadah dengan sebaik-baiknya karena merasa dilihat Allah."},
+    {"j": "arab", "t": "Tulis ulang dengan هَذَا atau هَذِهِ di depannya: كِتَابٌ، سَاعَةٌ، بَابٌ، سَيَّارَةٌ", "b": "هَذَا كِتَابٌ. هَذِهِ سَاعَةٌ. هَذَا بَابٌ. هَذِهِ سَيَّارَةٌ."},
+    {"j": "singkat", "t": "Musyrif bertanya, dan Hasan belum tahu jawabannya. Adab apa yang dicontohkan dalam hadits Jibril?", "b": "Berani berkata “aku belum tahu”. Saat ditanya kapan hari kiamat, Nabi ﷺ menjawab bahwa yang ditanya tidak lebih tahu daripada yang bertanya."},
+    {"j": "pribadi", "t": "Tulis satu ibadah yang ingin kamu perbaiki pekan ini, dan apa yang akan kamu ubah.", "b": "Misalnya shalat dengan lebih tenang."}]},
+  '2-2': {"materi": 2, "ke": 2, "bagian": "Fikih", "judul": "Adab Buang Hajat dan Istinja", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Air kencing mengenai paha, sedangkan hanya ada tisu. Apa hukumnya?", "b": "Tisu tidak cukup untuk bagian paha. Bagian itu wajib dibasuh air karena najisnya melewati batas."},
+    {"j": "singkat", "t": "Bolehkah beristinja dengan kertas yang bertuliskan ayat atau ilmu agama? Jelaskan.", "b": "Tidak boleh, karena itu benda terhormat."},
+    {"j": "singkat", "t": "Umar memakai tisu basah untuk beristinja. Cukupkah sebagai pengganti batu? Jelaskan alasannya.", "b": "Tidak cukup. Syarat batu istinja adalah tidak terkena air. Tisu basah tidak memenuhi syarat itu, jadi pakailah air."},
+    {"j": "arab", "t": "Tulis dengan هَذَا atau هَذِهِ di depannya: حَجَرٌ، يَدٌ", "b": "هَذَا حَجَرٌ. هَذِهِ يَدٌ."}]},
+  '2-3': {"materi": 2, "ke": 3, "bagian": "Penerapan", "judul": "Merasa Dilihat Allah saat Memegang Ponsel", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Teman mengirim video yang tidak pantas ke grup. Apa yang kamu lakukan?", "b": "Tidak membuka, tidak meneruskan, dan mengingatkan dengan sopan. Kirim pesan pribadi, “Tolong dihapus, ya.” Bila berulang, keluar dari grup dan beri tahu orang tua."},
+    {"j": "arab", "t": "Tulis kalimat Arab yang artinya “Allah melihatku”.", "b": "اللهُ يَرَانِي."},
+    {"j": "pribadi", "t": "Tulis satu hal yang membantumu mengingat Allah sebelum membuka ponsel.", "b": "Misalnya membaca basmalah atau memasang pengingat di layar."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["اللهُ يَرَانِي.", "Allah melihatku. Aku berhenti sejenak sebelum membuka atau mengirim."], ["اللهُ مَعِي.", "Allah bersamaku."], ["هَذَا هَاتِفٌ.", "Ini ponsel. Aku memakainya untuk kebaikan, dan bercerita kepada orang tua bila ada yang mengganggu."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '3-1': {"materi": 3, "ke": 1, "bagian": "Aqidah", "judul": "Arti Iman kepada Allah", "tujuan": "Menjelaskan enam rukun iman dan arti iman kepada Allah dengan bahasa sendiri", "soal": [
+    {"j": "singkat", "t": "Tulis arti iman kepada Allah dengan bahasamu sendiri.", "b": "Keyakinan yang kuat bahwa Allah ada, Dia Rabb segala sesuatu, hanya Dia yang berhak disembah, dan sifat-Nya sempurna."},
+    {"j": "singkat", "t": "Sebutkan empat cakupan iman kepada Allah.", "b": "Wujud-Nya, rububiyah-Nya, uluhiyah-Nya, serta nama dan sifat-Nya."},
+    {"j": "singkat", "t": "Seorang teman memakai gelang karena percaya gelang itu membawa keberuntungan. Bagian iman mana yang perlu ia perbaiki?", "b": "Rububiyah dan uluhiyah: hanya Allah yang mengatur manfaat dan bahaya, dan hanya kepada-Nya kita meminta. Sampaikan dengan santun."},
+    {"j": "arab", "t": "Lengkapi dengan هُوَ atau هِيَ, lalu tulis kalimatnya: هَذَا مَسْجِدٌ. ……… كَبِيرٌ. هَذِهِ سَاعَةٌ. ……… صَغِيرَةٌ.", "b": "هُوَ كَبِيرٌ. هِيَ صَغِيرَةٌ."}]},
+  '3-2': {"materi": 3, "ke": 2, "bagian": "Fikih", "judul": "Air untuk Bersuci", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Air satu ember terkena setetes kencing dan warnanya tidak berubah. Apa hukumnya?", "b": "Najis, karena air sedikit menjadi najis walaupun tidak berubah."},
+    {"j": "singkat", "t": "Kolam 1.000 liter berbau busuk karena bangkai. Apa hukumnya?", "b": "Najis, karena baunya berubah."},
+    {"j": "singkat", "t": "Bak berukuran 50 × 50 × 60 cm terisi penuh. Berapa liter? Sampai dua qullah atau tidak?", "b": "50 × 50 × 60 ÷ 1.000 = 150 liter. Belum sampai dua qullah."},
+    {"j": "arab", "t": "Lihat satu tempat air di rumahmu. Lengkapi: هَذَا مَاءٌ. هُوَ ………", "b": "هُوَ قَلِيلٌ atau هُوَ كَثِيرٌ, sesuai hasil ukurnya."}]},
+  '3-3': {"materi": 3, "ke": 3, "bagian": "Penerapan", "judul": "Mencari Ridha Allah, Bukan Pujian", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Kamu rajin membantu ibu, tetapi tidak ada yang memuji. Apa yang kamu katakan kepada dirimu?", "b": "Allah melihat dan membalasnya. Pujian manusia bukan tujuan."},
+    {"j": "arab", "t": "Susun menjadi dua kalimat: صَالِحٌ · هَذَا · هُوَ · عَمَلٌ", "b": "هَذَا عَمَلٌ. هُوَ صَالِحٌ."},
+    {"j": "pribadi", "t": "Kerjakan satu kebaikan yang hanya diketahui Allah. Jangan tulis apa kebaikannya. Cukup tulis bagaimana perasaanmu setelahnya.", "b": "Jangan menanyakan kebaikan apa yang dikerjakan murid."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ.", "Amal bergantung pada niatnya."], ["هَذَا عَمَلٌ. هُوَ صَالِحٌ.", "Ini amal. Ia baik. Sebagian cukup diketahui Allah saja."], ["جَزَاكَ اللهُ خَيْرًا.", "Semoga Allah membalasmu dengan kebaikan. Ucapkan kepada orang yang berbuat baik."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '4-1': {"materi": 4, "ke": 1, "bagian": "Aqidah", "judul": "Bukti Adanya Allah: Fitrah", "tujuan": "Menjelaskan bukti adanya Allah dari fitrah, akal, tanda nyata, dan wahyu", "soal": [
+    {"j": "singkat", "t": "Apa arti fitrah?", "b": "Sifat dasar yang ada pada manusia sejak lahir, tanpa diajari lebih dulu."},
+    {"j": "singkat", "t": "Kapan orang yang lupa kepada Allah biasanya kembali berdoa? Kenapa?", "b": "Saat genting. Fitrahnya tampak lagi ketika ia sadar tidak ada yang bisa menolong selain Allah."},
+    {"j": "arab", "t": "Temanmu menunjuk sebuah pena dan bertanya: هَلْ هَذَا كِتَابٌ؟ Tulis jawabanmu.", "b": "لَا، هَذَا قَلَمٌ."},
+    {"j": "pribadi", "t": "Sebutkan dua hal di rumahmu yang membantu menjaga fitrah.", "b": "Misalnya shalat bersama dan orang tua yang mengingatkan."}]},
+  '4-2': {"materi": 4, "ke": 2, "bagian": "Fikih", "judul": "Tingkatan Najis dan Cara Mensucikannya", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Piring dijilat anjing. Tuliskan langkah mensucikannya.", "b": "Hilangkan bekasnya, lalu basuh tujuh kali, dan salah satunya dengan tanah."},
+    {"j": "singkat", "t": "Celana terkena kencing, sudah kering, tanpa warna dan bau. Bagaimana mensucikannya?", "b": "Najis hukmiyyah. Cukup dialiri air."},
+    {"j": "singkat", "t": "Bayi laki-laki 8 bulan sudah makan bubur. Kencingnya termasuk najis apa?", "b": "Najis sedang, karena sudah makan selain susu."},
+    {"j": "arab", "t": "Tulis pertanyaan untuk jawaban ini: لَا، هُوَ طَاهِرٌ.", "b": "هَلْ هَذَا نَجِسٌ؟"}]},
+  '4-3': {"materi": 4, "ke": 3, "bagian": "Penerapan", "judul": "Memilih Teman dan Tontonan", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Teman-temanmu mengajak merokok atau mencoba vape. Tulis kalimat penolakanmu.", "b": "Jawaban terbuka: singkat, sopan, dan tegas. Bila dipaksa, pergilah dan ceritakan kepada orang tua."},
+    {"j": "arab", "t": "Lengkapi haditsnya: الرَّجُلُ عَلَى دِينِ ………", "b": "خَلِيلِهِ"},
+    {"j": "pribadi", "t": "Siapa teman yang paling sering mengajakmu kepada kebaikan? Tulis satu contohnya."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["الرَّجُلُ عَلَى دِينِ خَلِيلِهِ.", "Seseorang mengikuti agama teman dekatnya."], ["هُوَ صَدِيقٌ صَالِحٌ.", "Dia teman yang baik. Ia mengajak kepada kebaikan."], ["لَا، شُكْرًا.", "Tidak, terima kasih. Ucapan untuk menolak dengan sopan."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '5-1': {"materi": 5, "ke": 1, "bagian": "Aqidah", "judul": "Bukti Adanya Allah: Akal", "tujuan": "Menjelaskan bukti adanya Allah dari fitrah, akal, tanda nyata, dan wahyu", "soal": [
+    {"j": "singkat", "t": "Sebutkan tiga alasan akal bahwa makhluk pasti punya pencipta.", "b": "Tidak mungkin kebetulan, tidak mungkin menciptakan diri sendiri, dan ketiadaan tidak menghasilkan keberadaan."},
+    {"j": "singkat", "t": "Seorang teman berkata, “Mungkin manusia menciptakan dirinya sendiri.” Ayat mana yang menjawabnya?", "b": "QS. Ath-Thur: 35. Sebelum ada, manusia belum berupa apa pun. Yang belum ada tidak bisa menciptakan."},
+    {"j": "singkat", "t": "Amati satu benda buatan manusia di rumahmu. Tulis siapa yang membuatnya, lalu hubungkan dengan pelajaran ini.", "b": "Jawaban terbuka. Benda sederhana saja punya pembuat, apalagi langit dan bumi."},
+    {"j": "arab", "t": "Lengkapi dengan مَنْ atau مَا, lalu tulis pertanyaannya: ……… هَذَا؟ هَذَا طَالِبٌ. ……… هَذَا؟ هَذَا كِتَابٌ.", "b": "مَنْ هَذَا؟ untuk murid, dan مَا هَذَا؟ untuk buku."}]},
+  '5-2': {"materi": 5, "ke": 2, "bagian": "Fikih", "judul": "Najis yang Bisa Menjadi Suci", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Sandal dari kulit sapi yang mati tanpa disembelih, sudah disamak. Bolehkah dipakai saat shalat?", "b": "Boleh, karena kulitnya suci setelah disamak."},
+    {"j": "singkat", "t": "Tas berbahan kulit babi yang sudah disamak. Apa hukumnya?", "b": "Tetap najis. Kulit babi tidak bisa suci dengan disamak."},
+    {"j": "singkat", "t": "Beda najis dan mutanajjis: kotoran di lantai, dan lantai yang terkena kotoran. Mana yang mana?", "b": "Kotoran adalah najis. Lantai yang terkena kotoran adalah mutanajjis."},
+    {"j": "arab", "t": "Jawab dengan kalimat lengkap: هَلِ الْخَمْرُ طَاهِرَةٌ؟", "b": "لَا، هِيَ نَجِسَةٌ."}]},
+  '5-3': {"materi": 5, "ke": 3, "bagian": "Penerapan", "judul": "Berpikir sebelum Percaya dan Membagikan", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Kenapa foto yang tampak nyata belum tentu benar?", "b": "Foto dan video bisa diubah atau dibuat dengan AI, dan bisa dipotong dari kejadian lain."},
+    {"j": "singkat", "t": "Tulis kalimat koreksi bila kamu terlanjur menyebarkan kabar yang salah.", "b": "Misalnya: “Maaf, kabar yang tadi aku kirim ternyata tidak benar. Tolong jangan diteruskan.”"},
+    {"j": "arab", "t": "Kamu menerima kabar di grup. Tulis dua pertanyaan dalam bahasa Arab untuk memeriksanya.", "b": "مَنْ قَالَ هَذَا؟ dan هَلْ هُوَ صَحِيحٌ؟"},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["مَنْ قَالَ هَذَا؟", "Siapa yang mengatakan ini? Tanyakan sumbernya."], ["هَلْ هُوَ صَحِيحٌ؟", "Apakah ini benar? Periksa sebelum membagikan."], ["لَا أَدْرِي.", "Aku tidak tahu. Berani mengatakannya bila memang belum tahu."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '6-1': {"materi": 6, "ke": 1, "bagian": "Aqidah", "judul": "Murajaah: Dasar Iman", "tujuan": "Menjelaskan enam rukun iman dan arti iman kepada Allah dengan bahasa sendiri; Menjelaskan bukti adanya Allah dari fitrah, akal, tanda nyata, dan wahyu", "soal": [
+    {"j": "singkat", "t": "Pelajaran mana yang paling kamu pahami? Jelaskan dengan tiga kalimat.", "m": "Jawaban terbuka."},
+    {"j": "singkat", "t": "Adik Umar bertanya, “Bagaimana kakak tahu Allah itu ada?” Pelajaran mana yang membantu Umar menjawab?", "b": "Bukti fitrah dan bukti akal. Jawab dengan kalimat pendek: hati kita mengenal-Nya, dan semua ciptaan pasti ada yang menciptakan."},
+    {"j": "arab", "t": "Susun menjadi tanya jawab: طَالِبٌ · هَذَا · مَنْ · هُوَ", "b": "مَنْ هَذَا؟ هُوَ طَالِبٌ."},
+    {"j": "pribadi", "t": "Pelajaran mana yang masih ingin kamu tanyakan?", "b": "Catat pertanyaannya untuk dibahas pada pertemuan berikutnya."}]},
+  '6-2': {"materi": 6, "ke": 2, "bagian": "Fikih", "judul": "Murajaah: Istinja, Air, dan Najis", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Tulis satu kasus dari rumahmu dan jawabannya.", "m": "Jawaban terbuka."},
+    {"j": "singkat", "t": "Celana Hamzah terkena kotoran kambing. Airnya hanya satu ember. Bagaimana mencucinya tanpa membuat air seember itu najis?", "b": "Tuangkan airnya, jangan celupkan celananya. Air sedikit menjadi najis bila kemasukan najis. Buang kotorannya lebih dulu, lalu alirkan air di atas celana."},
+    {"j": "arab", "t": "Pilih satu benda di kamar mandi. Tulis tanya jawab yang diawali هَلْ", "b": "Contoh: هَلْ هَذَا مَاءٌ؟ نَعَمْ، هُوَ مَاءٌ."},
+    {"j": "pribadi", "t": "Kasus mana yang paling sulit? Tulis apa yang perlu kamu pelajari lagi."}]},
+  '6-3': {"materi": 6, "ke": 3, "bagian": "Penerapan", "judul": "Mengapa Aku Beriman", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Raka ditanya, “Kenapa kamu muslim?” Ia menjawab, “Karena keluargaku muslim.” Lalu ia berpikir lagi. Jawaban apa yang bisa ia tambahkan?", "b": "Bukti yang sudah ia pelajari dan alami. Ia bisa menyebut fitrah, akal, dan pengalamannya saat berdoa. Imannya menjadi lebih kuat karena tahu alasannya."},
+    {"j": "pribadi", "t": "Mengapa kamu beriman? Tulis ceritamu dengan empat kalimat.", "b": "Hargai setiap cerita dan jangan membandingkannya."},
+    {"j": "arab", "t": "Tambahkan dua kalimat Arab pada ceritamu.", "b": "Contoh: أَنَا مُسْلِمٌ. آمَنْتُ بِاللهِ."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["أَنَا مُسْلِمٌ.", "Aku seorang muslim, dan aku tahu alasannya."], ["آمَنْتُ بِاللهِ.", "Aku beriman kepada Allah."], ["رَبَّنَا لَا تُزِغْ قُلُوبَنَا.", "Wahai Rabb kami, jangan Engkau condongkan hati kami kepada kesesatan."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '7-1': {"materi": 7, "ke": 1, "bagian": "Aqidah", "judul": "Bukti Adanya Allah: Tanda Nyata", "tujuan": "Menjelaskan bukti adanya Allah dari fitrah, akal, tanda nyata, dan wahyu", "soal": [
+    {"j": "singkat", "t": "Ceritakan ulang kisah hujan pada masa Nabi ﷺ dengan tiga kalimat.", "b": "Seorang laki-laki mengadukan kekeringan saat khutbah Jumat; Nabi berdoa dan hujan turun; Jumat berikutnya beliau berdoa agar hujan dialihkan dan hujan berhenti."},
+    {"j": "singkat", "t": "Doamu belum dikabulkan. Apa yang tetap kamu lakukan?", "b": "Terus berdoa, berusaha, dan berbaik sangka kepada Allah. Allah tahu waktu dan bentuk pengabulan yang terbaik."},
+    {"j": "arab", "t": "Jawab: هَلْ أَنْتَ مِنْ إِنْدُونِيسِيَا؟", "b": "نَعَمْ، أَنَا مِنْ إِنْدُونِيسِيَا."},
+    {"j": "pribadi", "t": "Tanyakan kepada ayah atau ibu satu doa mereka yang pernah dikabulkan. Tulis ceritanya.", "b": "Dari cerita orang tua."}]},
+  '7-2': {"materi": 7, "ke": 2, "bagian": "Fikih", "judul": "Fardhu Wudhu, Niat, dan Tertib", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari; Berwudhu dengan benar tanpa dituntun", "soal": [
+    {"j": "singkat", "t": "Tulis enam fardhu wudhu secara berurutan.", "b": "Niat, membasuh wajah, membasuh kedua tangan sampai siku, mengusap sebagian kepala, membasuh kedua kaki sampai mata kaki, dan tertib."},
+    {"j": "singkat", "t": "Fahri membasuh kaki sebelum mengusap kepala. Apa yang harus dilakukan?", "b": "Mengusap kepala, lalu membasuh kaki lagi agar tertib."},
+    {"j": "singkat", "t": "Siku Hasan tidak terkena air. Sahkah wudhunya?", "b": "Tidak sah sampai sikunya dibasuh. Ia membasuh bagian itu dan mengulang anggota setelahnya."},
+    {"j": "arab", "t": "Tulis dengan هَذَا atau هَذِهِ di depannya: وَجْهٌ، رِجْلٌ", "b": "هَذَا وَجْهٌ. هَذِهِ رِجْلٌ."}]},
+  '7-3': {"materi": 7, "ke": 3, "bagian": "Penerapan", "judul": "Berdoa dan Berusaha saat Cemas", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Temanmu berkata, “Aku capek sekali, dan tidak ada yang peduli.” Apa yang kamu lakukan?", "b": "Dengarkan, lalu ajak ia bercerita kepada orang dewasa. Jangan menertawakan atau langsung menasihati. Beri tahu orang tua atau musyrif, walaupun ia memintamu merahasiakannya."},
+    {"j": "singkat", "t": "Tulis arti الشِّفَاءُ مِنَ اللهِ. Lalu tulis satu usaha yang tetap dikerjakan saat sakit.", "b": "Kesembuhan itu dari Allah. Usahanya, misalnya, beristirahat, makan teratur, atau berobat."},
+    {"j": "pribadi", "t": "Siapa dua orang dewasa yang bisa kamu ajak bicara saat cemas?", "b": "Pastikan setiap murid punya minimal satu nama."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["أَلَا بِذِكْرِ اللهِ تَطْمَئِنُّ الْقُلُوبُ.", "Dengan mengingat Allah, hati menjadi tenteram."], ["الشِّفَاءُ مِنَ اللهِ.", "Kesembuhan itu dari Allah. Berobat adalah usaha kita."], ["اللهُ سَمِيعٌ قَرِيبٌ.", "Allah Maha Mendengar dan dekat."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '8-1': {"materi": 8, "ke": 1, "bagian": "Aqidah", "judul": "Bukti Adanya Allah: Wahyu", "tujuan": "Menjelaskan bukti adanya Allah dari fitrah, akal, tanda nyata, dan wahyu", "soal": [
+    {"j": "singkat", "t": "Sebutkan empat bukti adanya Allah.", "b": "Fitrah, akal, tanda nyata, dan wahyu."},
+    {"j": "singkat", "t": "Raka bertanya, “Bagaimana kita tahu Al-Qur’an bukan buatan manusia?” Apa jawaban dari QS. An-Nisa’: 82?", "b": "Tidak ada pertentangan di dalamnya. Bila buatan manusia, pasti ditemukan banyak pertentangan. Isinya juga benar, adil, dan lurus."},
+    {"j": "singkat", "t": "Dari mana kita tahu jumlah rakaat shalat lima waktu?", "b": "Dari Sunnah Nabi ﷺ. Al-Qur’an memerintahkan shalat, dan Sunnah menjelaskan tata caranya."},
+    {"j": "arab", "t": "Gabungkan: بَابٌ + الْمَسْجِدُ dan كِتَابٌ + اللهُ", "b": "بَابُ الْمَسْجِدِ dan كِتَابُ اللهِ"}]},
+  '8-2': {"materi": 8, "ke": 2, "bagian": "Fikih", "judul": "Syarat Wudhu", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari; Berwudhu dengan benar tanpa dituntun", "soal": [
+    {"j": "singkat", "t": "Tangan terkena lem dan tampak kering di kulit. Apa yang dilakukan sebelum berwudhu?", "b": "Mengelupas atau menghilangkan lemnya sampai air bisa menyentuh kulit."},
+    {"j": "singkat", "t": "Bolehkah berwudhu dengan air teh? Mengapa?", "b": "Tidak. Teh bukan lagi air yang suci menyucikan."},
+    {"j": "singkat", "t": "Selesai shalat, Raka melihat bekas lem di sikunya. Lem itu ada sejak sebelum wudhu. Apa yang ia lakukan?", "b": "Menghilangkan lem, berwudhu lagi, dan mengulang shalat. Wudhunya belum sah karena air tidak sampai ke kulit."},
+    {"j": "arab", "t": "Gabungkan: وَقْتٌ + الصَّلَاةُ", "b": "وَقْتُ الصَّلَاةِ"}]},
+  '8-3': {"materi": 8, "ke": 3, "bagian": "Penerapan", "judul": "Mencari Jawaban pada Sumber yang Benar", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Dua ustadz menjawab pertanyaan yang sama dengan jawaban berbeda. Apa yang kamu lakukan?", "b": "Tidak mencela salah satunya. Tanyakan alasannya kepada musyrif, karena sebagian perbedaan ada dalilnya."},
+    {"j": "singkat", "t": "Seseorang mengirim kalimat bagus dengan tulisan “hadits”. Apa yang kamu periksa?", "b": "Siapa yang meriwayatkannya, dan apakah sahih. Bila belum tahu, tidak disebarkan sebagai hadits."},
+    {"j": "arab", "t": "Buka buku murid, lalu pilih satu kata Arab yang belum kamu pahami. Tulis pertanyaanmu kepada musyrif dalam bahasa Arab.", "b": "يَا أُسْتَاذُ، مَا مَعْنَى هَذَا؟", "m": "Murid menunjuk katanya saat pertemuan."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["فَاسْأَلُوا أَهْلَ الذِّكْرِ.", "Maka bertanyalah kepada orang yang berilmu."], ["مَا مَعْنَى هَذَا؟", "Apa arti ini? Tanyakan kepada musyrif."], ["شُكْرًا يَا أُسْتَاذُ.", "Terima kasih, Ustadz."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '9-1': {"materi": 9, "ke": 1, "bagian": "Aqidah", "judul": "Rububiyah: Allah Pencipta", "tujuan": "Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Sebutkan tiga poros rububiyah.", "b": "Mencipta, memiliki, dan mengatur."},
+    {"j": "singkat", "t": "Apa beda “mencipta” bagi Allah dan “membuat” bagi manusia?", "b": "Allah menciptakan dari tidak ada. Manusia hanya membentuk dan menyusun dari bahan yang sudah ada."},
+    {"j": "singkat", "t": "Hamzah membuat rumah-rumahan dari kardus. Adiknya berkata, “Kakak pencipta!” Apakah Hamzah menciptakan seperti Allah menciptakan? Jelaskan alasannya.", "b": "Tidak. Hamzah hanya menyusun. Kardus, tangan, dan akalnya sudah lebih dulu Allah ciptakan."},
+    {"j": "arab", "t": "Tambahkan akhiran “ku”: كِتَابٌ dan بَيْتٌ", "b": "كِتَابِي dan بَيْتِي"}]},
+  '9-2': {"materi": 9, "ke": 2, "bagian": "Fikih", "judul": "Praktik Wudhu dan Meminta Bantuan", "tujuan": "Berwudhu dengan benar tanpa dituntun", "soal": [
+    {"j": "video", "t": "Rekam wudhumu dari awal sampai akhir, tanpa dituntun.", "ket": "Arahkan kamera ke anggota wudhu, dan pastikan pakaian tetap menutup aurat. Orang tua boleh membantu merekam.", "b": "Semua fardhu harus ada dan berurutan: niat saat membasuh wajah, tangan sampai siku, kepala, lalu kaki sampai mata kaki.", "m": "Nilai dengan lembar praktik."},
+    {"j": "singkat", "t": "Adik menuangkan air ke tanganmu saat berwudhu. Apa hukumnya?", "b": "Khilaful aula, sebaiknya ditinggalkan."},
+    {"j": "singkat", "t": "Kakek lumpuh dan tidak mampu berwudhu sendiri. Apa hukum meminta bantuan baginya?", "b": "Wajib."},
+    {"j": "arab", "t": "Tulis tiga kalimat tentang anggota wudhumu dengan akhiran “ku”.", "b": "Contoh: هَذَا وَجْهِي. هَذِهِ يَدِي. هَذِهِ رِجْلِي."}]},
+  '9-3': {"materi": 9, "ke": 3, "bagian": "Penerapan", "judul": "Menerima Diri dan Tidak Mengejek Fisik", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Ubah menjadi kalimat yang baik: “Kamu pendek sekali!”", "b": "Tidak perlu membahas tingginya. Misalnya: “Lemparanmu tadi bagus.”"},
+    {"j": "arab", "t": "Perkenalkan dua anggota keluargamu dalam bahasa Arab.", "b": "Contoh: هَذَا أَبِي. هَذِهِ أُمِّي."},
+    {"j": "pribadi", "t": "Bila kamu pernah mengejek seseorang, apa yang bisa kamu lakukan sekarang?", "b": "Meminta maaf dengan menyebut kesalahannya, tidak mengulang, dan mendoakan kebaikannya."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["هَذَا صَدِيقِي.", "Ini temanku. Kupanggil ia dengan nama yang ia sukai."], ["اللهُ يَنْظُرُ إِلَى قُلُوبِكُمْ وَأَعْمَالِكُمْ.", "Allah melihat hati dan amal kalian."], ["مَا شَاءَ اللهُ.", "Itu terjadi karena Allah menghendaki. Diucapkan saat melihat kebaikan pada orang lain."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '10-1': {"materi": 10, "ke": 1, "bagian": "Aqidah", "judul": "Rububiyah: Allah Pemilik", "tujuan": "Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Sebutkan tiga beda kepemilikan manusia dan kepemilikan Allah.", "b": "Kepemilikan manusia sebagian, sementara, dan berpindah. Kepemilikan Allah sempurna, tetap, dan mencakup semuanya."},
+    {"j": "singkat", "t": "Ponsel Umar jatuh dan layarnya pecah. Ia marah, lalu menyalahkan adiknya yang tidak bersalah. Apa yang ia lupakan?", "b": "Ponsel itu titipan Allah. Pemilik sebenarnya berhak mengambil atau mengubahnya. Umar bersabar, memperbaiki, dan meminta maaf kepada adiknya."},
+    {"j": "singkat", "t": "Sepeda Yusuf hilang. Bagaimana ia bersikap sebagai orang yang yakin Allah Pemilik?", "b": "Bersabar dan mengucapkan istirja‘, tetap mencari dan melapor, serta tidak menuduh tanpa bukti."},
+    {"j": "arab", "t": "Kamu menemukan pena di meja. Tulis pertanyaanmu dalam bahasa Arab.", "b": "لِمَنْ هَذَا الْقَلَمُ؟"}]},
+  '10-2': {"materi": 10, "ke": 2, "bagian": "Fikih", "judul": "Pembatal Wudhu dan Larangan Saat Berhadats", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Hasan tertidur duduk di kursi dengan posisi mantap selama khutbah. Batalkah wudhunya?", "b": "Tidak batal, karena duduknya mantap."},
+    {"j": "singkat", "t": "Ragu apakah tadi kentut atau tidak, tetapi yakin sudah berwudhu. Apa hukumnya?", "b": "Wudhunya tetap sah. Pegang yang yakin."},
+    {"j": "singkat", "t": "Batal atau tidak batal wudhunya? Tulis alasannya: kentut, muntah, tidur berbaring, dan bersalaman dengan nenek kandung.", "b": "Batal, tidak, batal, tidak. Muntah tidak keluar dari dua jalan, dan nenek kandung adalah mahram."},
+    {"j": "arab", "t": "Buku ini milik ayahmu. Jawab: لِمَنْ هَذَا الْكِتَابُ؟", "b": "هُوَ لِأَبِي."}]},
+  '10-3': {"materi": 10, "ke": 3, "bagian": "Penerapan", "judul": "Menjaga Uang, Barang, dan Waktu", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Muncul iklan gim: “Isi saldo sedikit, menang berkali lipat.” Apa itu, dan apa yang kamu lakukan?", "b": "Itu judi. Tutup dan jangan mencobanya. Judi dilarang dalam QS. Al-Ma’idah: 90–91, walaupun jumlahnya kecil dan bentuknya gim. Bila sudah terlanjur, ceritakan kepada orang tua agar dibantu berhenti."},
+    {"j": "arab", "t": "Kamu menemukan bola di halaman. Tulis pertanyaanmu dalam bahasa Arab.", "b": "لِمَنْ هَذِهِ الْكُرَةُ؟"},
+    {"j": "pribadi", "t": "Lihat catatan waktumu di buku murid. Apa yang ingin kamu tambah, dan apa yang ingin kamu kurangi?", "b": "Jangan membandingkan catatan antarmurid."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["الصِّحَّةُ نِعْمَةٌ.", "Sehat adalah nikmat."], ["الْفَرَاغُ نِعْمَةٌ.", "Waktu luang adalah nikmat. Dipakai untuk kebaikan."], ["لِمَنْ هَذَا؟", "Milik siapa ini? Tanyakan dan minta izin sebelum memakainya."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '11-1': {"materi": 11, "ke": 1, "bagian": "Aqidah", "judul": "Rububiyah: Allah Pengatur", "tujuan": "Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Sebutkan empat hal yang Allah atur setiap hari.", "b": "Empat dari: rezeki, hidup dan mati, hujan, tanaman, angin, malam dan siang, sehat dan sakit."},
+    {"j": "singkat", "t": "Apa beda bertawakal dan pasrah tanpa usaha?", "b": "Bertawakal berarti berusaha lebih dulu, lalu menyerahkan hasilnya kepada Allah. Pasrah tanpa usaha meninggalkan sebab yang diperintahkan."},
+    {"j": "singkat", "t": "Umar menanam cabai, tetapi lupa menyiramnya selama sepekan. Ia berkata, “Sudah takdir mati.” Apa yang keliru dari ucapannya?", "b": "Ia belum mengerjakan sebabnya. Bertawakal dilakukan setelah berusaha. Umar bisa menanam lagi dan membuat jadwal menyiram."},
+    {"j": "arab", "t": "Ubah قَلَمِي menjadi “penamu” dan “penanya”.", "b": "قَلَمُكَ dan قَلَمُهُ"}]},
+  '11-2': {"materi": 11, "ke": 2, "bagian": "Fikih", "judul": "Praktik Wudhu Kedua", "tujuan": "Berwudhu dengan benar tanpa dituntun; Menyempurnakan wudhu setiap hari tanpa diingatkan", "soal": [
+    {"j": "singkat", "t": "Fahri hafal enam fardhu wudhu. Saat praktik, tumitnya selalu kering. Apa yang perlu ia latih?", "b": "Memeriksa, bukan hanya menghafal. Nabi ﷺ pernah menegur sahabat yang tumitnya belum terbasuh. (HR. Bukhari 60 dan Muslim 241)"},
+    {"j": "singkat", "t": "Umar lupa mengusap kepala. Ia ingat setelah membasuh kaki. Apa yang ia lakukan?", "b": "Mengusap kepala, lalu membasuh kaki lagi. Tertib termasuk fardhu, sehingga kaki dibasuh setelah kepala diusap."},
+    {"j": "singkat", "t": "Tulis arti potongan doa setelah wudhu ini: عَبْدُهُ وَرَسُولُهُ", "b": "Hamba-Nya dan utusan-Nya."},
+    {"j": "pribadi", "t": "Tulis satu langkah yang akan kamu jaga setiap berwudhu."}]},
+  '11-3': {"materi": 11, "ke": 3, "bagian": "Penerapan", "judul": "Sabar saat Gagal atau Tertinggal dari Teman", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Tulis satu kalimat untuk teman yang gagal, tanpa menggurui.", "b": "Misalnya: “Aku ikut sedih. Mau aku temani belajar?”"},
+    {"j": "arab", "t": "Temanmu menang lomba. Tulis ucapanmu dalam bahasa Arab.", "b": "بَارَكَ اللهُ لَكَ."},
+    {"j": "pribadi", "t": "Kapan kamu merasa iri? Apa yang bisa kamu lakukan saat rasa itu datang?", "b": "Misalnya mendoakan kebaikan untuk orang itu dan mengingat nikmat yang dimiliki."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["إِنَّ مَعَ الْعُسْرِ يُسْرًا.", "Sesungguhnya bersama kesulitan ada kemudahan."], ["الْحَمْدُ لِلهِ عَلَى كُلِّ حَالٍ.", "Segala puji bagi Allah dalam semua keadaan."], ["بَارَكَ اللهُ لَكَ.", "Semoga Allah memberkahimu. Ucapkan kepada teman yang berhasil."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '12-1': {"materi": 12, "ke": 1, "bagian": "Aqidah", "judul": "Murajaah: Rububiyah Allah", "tujuan": "Menjelaskan bukti adanya Allah dari fitrah, akal, tanda nyata, dan wahyu; Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Tulis satu contoh untuk setiap poros rububiyah: mencipta, memiliki, dan mengatur.", "b": "Misalnya: Allah menciptakan manusia, sepeda kita sebenarnya milik Allah, dan Allah mengatur turunnya hujan."},
+    {"j": "singkat", "t": "Sepeda Yusuf rusak. Ia memperbaikinya, tetapi tetap tidak bisa dipakai lomba besok. Poros rububiyah mana yang ia ingat?", "b": "Ketiganya. Akal dan tangannya ciptaan Allah, sepedanya titipan Allah, dan hasilnya diatur oleh Allah."},
+    {"j": "arab", "t": "Tulis kalimat Arab yang artinya “Allah pencipta segala sesuatu”.", "b": "اللهُ خَالِقُ كُلِّ شَيْءٍ."},
+    {"j": "pribadi", "t": "Poros mana yang paling mengubah sikapmu? Jelaskan."}]},
+  '12-2': {"materi": 12, "ke": 2, "bagian": "Fikih", "judul": "Mandi Wajib", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Sebutkan dua fardhu mandi.", "b": "Niat dan meratakan air ke seluruh badan."},
+    {"j": "singkat", "t": "Seseorang mandi wajib, tetapi rambut tebalnya masih kering di dalam. Sahkah mandinya?", "b": "Belum sah sampai air merata ke pangkal rambut."},
+    {"j": "singkat", "t": "Berenang di kolam tanpa niat, lalu teringat harus mandi wajib. Cukupkah?", "b": "Tidak cukup, karena niat adalah fardhu. Ia berniat, lalu meratakan air lagi."},
+    {"j": "arab", "t": "Lengkapi: فُرُوضُ الْغُسْلِ ………", "b": "فُرُوضُ الْغُسْلِ اثْنَانِ."}]},
+  '12-3': {"materi": 12, "ke": 3, "bagian": "Penerapan", "judul": "Kasus Sikap di Rumah dan Pertemanan", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari; Memberi salam dan berbicara santun di rumah tanpa diingatkan", "soal": [
+    {"j": "singkat", "t": "Ibu memanggil Umar tiga kali. Umar menjawab “sebentar” sambil terus bermain. Ibu akhirnya mengangkat galon sendiri. Apa yang Umar lakukan setelah menyadarinya?", "b": "Meminta maaf dan membantu tanpa diminta. Ia berkata, “Maaf, Bu, tadi aku tidak langsung datang.” Setelah itu ia menjeda gimnya saat dipanggil."},
+    {"j": "arab", "t": "Ibu memanggilmu saat kamu bermain. Tulis jawabanmu dalam bahasa Arab.", "b": "حَاضِرٌ يَا أُمِّي."},
+    {"j": "pribadi", "t": "Tulis permintaan maaf kepada satu anggota keluarga dengan empat langkah yang sudah dipelajari.", "b": "Murid boleh tidak membacakannya."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["حَاضِرٌ يَا أُمِّي.", "Siap, Ibu. Ucapkan saat ibu memanggil, lalu segera datang."], ["سَامِحْنِي يَا أَبِي.", "Maafkan aku, Ayah."], ["يُحِبُّ لِأَخِيهِ مَا يُحِبُّ لِنَفْسِهِ.", "Ia mencintai untuk saudaranya apa yang ia cintai untuk dirinya."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '13-1': {"materi": 13, "ke": 1, "bagian": "Aqidah", "judul": "Tanda Kekuasaan Allah di Langit dan Bumi", "tujuan": "Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Sebutkan empat tanda kekuasaan Allah dalam QS. Al-Baqarah: 164.", "b": "Empat dari: langit dan bumi, malam dan siang, kapal di laut, hujan, hewan, angin, dan awan."},
+    {"j": "singkat", "t": "Di sekolah, Hasan belajar bahwa hujan berasal dari uap air yang menjadi awan. Apakah ilmu itu bertentangan dengan iman? Jelaskan alasannya.", "b": "Tidak. Uap dan awan adalah sebab yang Allah ciptakan. Ilmu menjelaskan sebabnya, dan iman mengenalkan Pengaturnya."},
+    {"j": "arab", "t": "Jawab: أَيْنَ الْقَمَرُ؟ dan أَيْنَ السَّمَكُ؟", "b": "الْقَمَرُ فِي السَّمَاءِ. السَّمَكُ فِي الْبَحْرِ."},
+    {"j": "pribadi", "t": "Tanda mana yang kamu lihat hari ini? Tulis satu manfaatnya bagimu."}]},
+  '13-2': {"materi": 13, "ke": 2, "bagian": "Fikih", "judul": "Larangan Saat Junub dan Pengenalan Haid", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Apa beda larangan orang berhadats kecil dan orang junub?", "b": "Orang junub ditambah dua larangan: berdiam di masjid dan membaca Al-Qur’an."},
+    {"j": "singkat", "t": "Seseorang junub di malam Ramadhan dan belum mandi saat masuk Subuh. Sahkah puasanya?", "b": "Sah. Ia tetap wajib mandi agar bisa shalat Subuh pada waktunya."},
+    {"j": "singkat", "t": "Kakakmu tidak shalat hari ini. Apa sikapmu yang sopan?", "b": "Tidak bertanya di depan orang lain dan tidak mengejek. Boleh jadi ia sedang berhalangan."},
+    {"j": "arab", "t": "Jawab sesuai keadaanmu: أَيْنَ مُصْحَفُكَ؟", "b": "Contoh: مُصْحَفِي فِي الْغُرْفَةِ."}]},
+  '13-3': {"materi": 13, "ke": 3, "bagian": "Penerapan", "judul": "Merenungi Ciptaan tanpa Ponsel", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Amati ciptaan Allah di sekitarmu tanpa ponsel selama beberapa menit. Apa yang baru kamu perhatikan?", "m": "Jawaban terbuka."},
+    {"j": "arab", "t": "Tulis dua kalimat Arab tentang yang kamu amati: namanya dan tempatnya.", "b": "Contoh: هَذَا طَائِرٌ. هُوَ فِي السَّمَاءِ."},
+    {"j": "pribadi", "t": "Tulis satu waktu setiap hari untuk menjauh dari ponsel.", "b": "Sepakati bersama orang tua."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["رَبَّنَا مَا خَلَقْتَ هَذَا بَاطِلًا.", "Wahai Rabb kami, tidaklah Engkau menciptakan ini sia-sia."], ["سُبْحَانَ اللهِ.", "Mahasuci Allah."], ["هَاتِفِي فِي الْغُرْفَةِ.", "Ponselku di kamar. Aku mengamati ciptaan Allah tanpa ponsel."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '14-1': {"materi": 14, "ke": 1, "bagian": "Aqidah", "judul": "Tanda pada Manusia dan Hewan", "tujuan": "Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Sebutkan dua manfaat hewan ternak yang disebut dalam ayat.", "b": "Menghangatkan badan dan menjadi makanan. Boleh juga mengangkut beban."},
+    {"j": "singkat", "t": "Manusia berasal dari setetes mani. Sikap apa yang seharusnya muncul saat mengingatnya?", "b": "Rendah hati, bersyukur, dan tidak merendahkan orang lain."},
+    {"j": "singkat", "t": "Hamzah memelihara ayam. Ia pergi dua hari dan tidak menitipkannya kepada siapa pun. Apa yang seharusnya ia lakukan?", "b": "Menitipkan ayamnya lebih dulu. Hewan peliharaan adalah tanggung jawab. Makan dan minumnya dijaga setiap hari."},
+    {"j": "arab", "t": "Tulis dalam bahasa Arab: “Ia membaca” dan “Ia tidur”.", "b": "هُوَ يَقْرَأُ. هُوَ يَنَامُ."}]},
+  '14-2': {"materi": 14, "ke": 2, "bagian": "Fikih", "judul": "Sebab dan Syarat Tayammum", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari; Bertayammum dengan benar tanpa dituntun", "soal": [
+    {"j": "singkat", "t": "Sebutkan tiga sebab bolehnya tayammum.", "b": "Tidak ada air, sakit, dan air dibutuhkan untuk minum."},
+    {"j": "singkat", "t": "Air ada, tetapi dingin sekali, dan di rumah ada kompor. Bolehkah tayammum?", "b": "Tidak boleh, karena air bisa dihangatkan."},
+    {"j": "singkat", "t": "Satu tayammum dipakai untuk Zhuhur dan Ashar. Bolehkah?", "b": "Tidak. Satu tayammum untuk satu shalat fardhu."},
+    {"j": "arab", "t": "Temanmu sedang berwudhu. Jawab: مَاذَا يَفْعَلُ؟", "b": "هُوَ يَتَوَضَّأُ."}]},
+  '14-3': {"materi": 14, "ke": 3, "bagian": "Penerapan", "judul": "Menjaga Tubuh dan Waktu Tidur", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Temanmu mengajak bermain gim daring sampai tengah malam. Bagaimana menjawabnya?", "b": "“Aku main sampai Isya saja, ya. Lanjut besok.” Tawarkan waktu lain. Teman yang baik menghargai waktu istirahatmu."},
+    {"j": "singkat", "t": "Hafalkan doa sebelum tidur, lalu tulis artinya: بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا", "b": "Dengan nama-Mu, ya Allah, aku mati dan aku hidup."},
+    {"j": "pribadi", "t": "Lihat catatan tidurmu di buku murid. Apa yang paling sering membuatmu terlambat tidur?", "b": "Bila murid sulit tidur hampir setiap malam, sampaikan kepada orang tuanya."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["إِنَّ لِجَسَدِكَ عَلَيْكَ حَقًّا.", "Sesungguhnya badanmu punya hak atasmu."], ["هُوَ يَنَامُ فِي الْغُرْفَةِ.", "Ia tidur di kamar, dan ponselnya jauh dari tempat tidur."], ["بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا.", "Dengan nama-Mu, ya Allah, aku mati dan aku hidup. Doa sebelum tidur (HR. Bukhari 6324)."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '15-1': {"materi": 15, "ke": 1, "bagian": "Aqidah", "judul": "Tanda pada Makanan", "tujuan": "Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Sebutkan empat tumbuhan yang disebut dalam QS. ‘Abasa: 24–32.", "b": "Empat dari: biji-bijian, anggur, sayuran, zaitun, kurma, dan buah-buahan."},
+    {"j": "singkat", "t": "Pilih satu makanan yang kamu makan hari ini. Tulis urutan bagaimana Allah menyediakannya sampai ke piringmu.", "b": "Jawaban terbuka: hujan, tanah, tumbuh, dipanen, diolah, lalu dimakan."},
+    {"j": "singkat", "t": "Kenapa Allah menyuruh manusia memperhatikan makanannya?", "b": "Agar ia mengenal kekuasaan dan nikmat Allah, lalu bersyukur."},
+    {"j": "arab", "t": "Lihat isi dapurmu. Tulis dua kalimat: satu dengan عِنْدِي, satu dengan مَا عِنْدِي", "b": "Contoh: عِنْدِي خُبْزٌ. مَا عِنْدِي تَمْرٌ."}]},
+  '15-2': {"materi": 15, "ke": 2, "bagian": "Fikih", "judul": "Praktik Tayammum", "tujuan": "Bertayammum dengan benar tanpa dituntun", "soal": [
+    {"j": "video", "t": "Rekam tayammummu dari awal sampai akhir, tanpa dituntun.", "ket": "Arahkan kamera ke wajah dan tangan, dan pastikan pakaian tetap menutup aurat. Orang tua boleh membantu merekam. Bila kamu alergi debu, cukup peragakan tanpa debu.", "b": "Lima fardhu: memindahkan debu, niat, mengusap wajah, mengusap kedua tangan sampai siku, dan tertib.", "m": "Nilai dengan lembar praktik."},
+    {"j": "singkat", "t": "Bertayammum karena tidak ada air. Sebelum shalat, terdengar kabar ada air di dekat situ. Apa hukumnya?", "b": "Tayammumnya batal. Ia mencari air itu dan berwudhu."},
+    {"j": "singkat", "t": "Kaki tidak diusap saat tayammum. Kurangkah tayammumnya?", "b": "Tidak. Anggota tayammum hanya wajah dan kedua tangan."},
+    {"j": "arab", "t": "Air habis di perjalanan. Tulis dua kalimat Arab: kamu tidak punya air, dan kamu punya debu.", "b": "مَا عِنْدِي مَاءٌ. عِنْدِي تُرَابٌ."}]},
+  '15-3': {"materi": 15, "ke": 3, "bagian": "Penerapan", "judul": "Bersyukur dan Makan Secukupnya", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari", "soal": [
+    {"j": "singkat", "t": "Ibu memasak makanan yang tidak kamu sukai. Tulis kalimat yang santun.", "b": "Misalnya: “Terima kasih, Bu. Aku ambil sedikit dulu, ya.”"},
+    {"j": "arab", "t": "Ibu menghidangkan makanan. Tulis ucapanmu dalam bahasa Arab.", "b": "شُكْرًا يَا أُمِّي."},
+    {"j": "singkat", "t": "Tulis satu cara mengurangi makanan yang terbuang di rumahmu.", "b": "Jawaban terbuka, misalnya mengambil sedikit dulu, menyimpan sisanya, atau berbagi."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["كُلُوا وَاشْرَبُوا وَلَا تُسْرِفُوا.", "Makan dan minumlah, dan jangan berlebihan."], ["شُكْرًا يَا أُمِّي.", "Terima kasih, Ibu. Ucapkan setelah makan."], ["الْحَمْدُ لِلهِ.", "Segala puji bagi Allah."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '16-1': {"materi": 16, "ke": 1, "bagian": "Aqidah", "judul": "Apakah Alam Terjadi Sendiri?", "tujuan": "Menjelaskan bukti adanya Allah dari fitrah, akal, tanda nyata, dan wahyu; Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Seseorang berkata, “Alam menciptakan dirinya sendiri.” Tulis dua jawabanmu.", "b": "Sesuatu tidak bisa menjadi pencipta dan ciptaan sekaligus; dan alam benda mati sehingga tidak bisa memberi pendengaran, penglihatan, dan perasaan."},
+    {"j": "singkat", "t": "Apakah orang musyrik Makkah mengakui Allah sebagai Pencipta? Tulis dalilnya.", "b": "Ya, mereka mengakuinya. Dalilnya QS. Az-Zukhruf: 9."},
+    {"j": "singkat", "t": "Kamu ditanya sesuatu tentang Allah dan belum tahu jawabannya. Apa yang kamu lakukan?", "b": "Mengatakan belum tahu, lalu bertanya kepada musyrif atau orang tua."},
+    {"j": "arab", "t": "Tulis jawaban lengkap: هَلِ الطَّبِيعَةُ خَالِقَةٌ؟", "b": "لَا، هِيَ مَخْلُوقَةٌ."}]},
+  '16-2': {"materi": 16, "ke": 2, "bagian": "Fikih", "judul": "Praktik Tayammum Kedua", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari; Bertayammum dengan benar tanpa dituntun", "soal": [
+    {"j": "singkat", "t": "Sebutkan dua hal yang ada pada wudhu, tetapi tidak ada pada tayammum.", "b": "Misalnya mengusap kepala dan membasuh kaki."},
+    {"j": "singkat", "t": "Keluarga Hasan bertayammum karena tidak ada air. Sebelum shalat dimulai, mobil tangki air datang. Apa yang mereka lakukan?", "b": "Berwudhu. Tayammum karena tidak ada air batal bila ada air sebelum shalat."},
+    {"j": "arab", "t": "Ayahmu sakit dan tidak boleh terkena air. Lengkapi: أَبِي مَرِيضٌ. هُوَ ………", "b": "هُوَ يَتَيَمَّمُ."},
+    {"j": "pribadi", "t": "Bandingkan praktik tayammummu yang pertama dan kedua. Apa yang sudah lebih baik?", "b": "Cocokkan dengan dua lembar praktik."}]},
+  '16-3': {"materi": 16, "ke": 3, "bagian": "Penerapan", "judul": "Berdiskusi dengan Santun, Juga di Internet", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari; Menyimak saat orang lain berbicara", "soal": [
+    {"j": "singkat", "t": "Seseorang menulis komentar yang merendahkan Islam. Yusuf ingin membalas dengan kata-kata kasar. Apa pilihan yang lebih baik?", "b": "Menjawab dengan tenang, atau tidak membalas. Nabi Musa diperintahkan berbicara lembut kepada Fir‘aun. Yusuf bisa melaporkan komentarnya dan menanyakan jawabannya kepada musyrif."},
+    {"j": "arab", "t": "Lengkapi haditsnya: فَلْيَقُلْ خَيْرًا أَوْ ………", "b": "لِيَصْمُتْ"},
+    {"j": "pribadi", "t": "Ingat satu perdebatan yang pernah kamu ikuti. Apa yang ingin kamu ubah dari caramu berbicara?"},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["فَلْيَقُلْ خَيْرًا أَوْ لِيَصْمُتْ.", "Hendaklah ia berkata baik atau diam."], ["مَا رَأْيُكَ؟", "Apa pendapatmu? Dengarkan dulu, baru menjawab."], ["أَيْنَ الدَّلِيلُ؟", "Di mana dalilnya? Tanyakan dengan santun."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]},
+  '17-1': {"materi": 17, "ke": 1, "bagian": "Aqidah", "judul": "Murajaah: Mengenal Allah", "tujuan": "Menjelaskan enam rukun iman dan arti iman kepada Allah dengan bahasa sendiri; Menjelaskan bukti adanya Allah dari fitrah, akal, tanda nyata, dan wahyu; Menjelaskan Allah sebagai Pencipta, Pemilik, dan Pengatur disertai contoh", "soal": [
+    {"j": "singkat", "t": "Tulis enam rukun iman, empat bukti adanya Allah, dan tiga poros rububiyah.", "b": "Rukun iman: Allah, malaikat, kitab, rasul, hari akhir, qadar. Bukti: fitrah, akal, tanda nyata, wahyu. Poros: mencipta, memiliki, mengatur."},
+    {"j": "singkat", "t": "Paman bertanya kepada Raka, “Apa yang kamu pelajari tentang Allah semester ini?” Bagaimana Raka menjawabnya dengan tiga kalimat?", "b": "Allah ada, Allah Rabb, dan itu mengubah sikapku. Ia bisa menyebut empat bukti adanya Allah, tiga poros rububiyah, lalu satu contoh sikap."},
+    {"j": "arab", "t": "Tulis kalimat Arab yang artinya “Rabbku Allah”.", "b": "رَبِّيَ اللهُ."},
+    {"j": "singkat", "t": "Pilih satu pelajaran. Jelaskan kepada anggota keluarga, lalu tulis tanggapannya.", "m": "Jawaban terbuka."}]},
+  '17-2': {"materi": 17, "ke": 2, "bagian": "Fikih", "judul": "Murajaah Kasus Bersuci", "tujuan": "Menentukan cara bersuci yang tepat pada kasus sehari-hari", "soal": [
+    {"j": "singkat", "t": "Keluarga Hasan mudik naik mobil. Di jalan, adiknya mengompol, air habis, dan waktu shalat hampir lewat. Bab apa saja yang dipakai Hasan?", "b": "Najis, istinja, dan tayammum. Ilmu bersuci dipakai setiap hari, terutama saat keadaan tidak seperti biasanya."},
+    {"j": "singkat", "t": "Ajarkan wudhu kepada satu anggota keluarga. Tulis siapa orangnya dan apa yang ia tanyakan.", "m": "Jawaban terbuka."},
+    {"j": "singkat", "t": "Ada cat kering di siku, dan baru terlihat setelah wudhu. Apa yang dilakukan?", "b": "Hilangkan cat itu, basuh sikunya, lalu ulangi anggota sesudahnya."},
+    {"j": "pribadi", "t": "Bab mana yang masih perlu kamu ulang? Tulis rencana mengulangnya.", "b": "Bantu murid membuat rencana sebelum masa penilaian."}]},
+  '17-3': {"materi": 17, "ke": 3, "bagian": "Penerapan", "judul": "Perubahan Diriku Satu Semester", "tujuan": "Menghubungkan iman kepada Allah dengan pilihan sikap sehari-hari; Memberi salam dan berbicara santun di rumah tanpa diingatkan; Menyempurnakan wudhu setiap hari tanpa diingatkan", "soal": [
+    {"j": "singkat", "t": "Ucapkan terima kasih kepada satu teman di kelompok. Tulis alasannya.", "m": "Jawaban terbuka."},
+    {"j": "arab", "t": "Tulis tiga kalimat Arab tentang dirimu: nama, asal, dan keluargamu.", "b": "Contoh: اِسْمِي أَحْمَدُ. أَنَا مِنْ إِنْدُونِيسِيَا. هَذَا أَبِي."},
+    {"j": "pribadi", "t": "Tulis satu kebiasaan yang akan kamu jaga saat libur, dan kapan kamu mengerjakannya.", "b": "Kebiasaannya kecil dan jelas waktunya."},
+    {"j": "suara", "t": "Rekam bacaanmu: tiga kalimat hafalan ini beserta artinya.", "baca": [["أَحَبُّ الْأَعْمَالِ إِلَى اللهِ أَدْوَمُهَا.", "Amal yang paling dicintai Allah adalah yang terus-menerus."], ["شُكْرًا يَا أَبِي. شُكْرًا يَا أُمِّي.", "Terima kasih, Ayah. Terima kasih, Ibu."], ["إِلَى اللِّقَاءِ.", "Sampai jumpa."]], "m": "Dengarkan kelancaran bacaan dan ketepatan artinya."}]}
+};
+
+
+SOAL.contoh = { materi: 'contoh', ke: 1, bagian: 'Jawaban suara', judul: 'Kenapa Belajar Ini?', tujuan: 'Menjelaskan alasan belajar dengan bahasa sendiri', soal: [{ j: 'suara', t: 'Untuk apa kita belajar? Jelaskan dengan suaramu sendiri, dan sebutkan satu doa dari Al-Qur’an.', b: 'Ilmu dipelajari untuk dipahami dan diamalkan, bukan hanya untuk nilai. Doanya: رَبِّ زِدْنِي عِلْمًا (QS. Thaha: 114).' }] };
+folder_=()=>({getName:()=>'x'});
 const _B={};let _bn=0;simpanBerkas_=(n,m,d)=>{const i='b'+(++_bn);_B[i]=d;return i};bacaBerkas_=i=>_B[i];hapusBerkas_=i=>{delete _B[i]};
 siapkan();
 kini_=()=>'2027-02-28';waktu_=()=>'2027-02-28 '+new Date().toTimeString().slice(0,5);_S.Murid.d.length=1;_S.Pengguna.d.length=1;
@@ -666,7 +961,7 @@ const kirim = (aksi, data) => new Promise((ya, tidak) => {
   const selesai = r => { r = JSON.parse(r); if (r.ok) return ya(r.isi); if (r.masukLagi) { sesi = null; aku = null; simpanan.taruh(null); layarMasuk(r.pesan); } tidak(new Error(r.pesan)); };
   if (window.SERVER_CONTOH) return setTimeout(() => selesai(window.SERVER_CONTOH(aksi, muatan)), 60);
   if (!window.SERVER) return tidak(new Error('Aplikasi belum disambungkan ke server.'));
-  fetch(window.SERVER, { method: 'POST', body: JSON.stringify({ aksi, data: muatan }), credentials: 'omit', signal: AbortSignal.timeout ? AbortSignal.timeout(40000) : undefined })
+  fetch(window.SERVER, { method: 'POST', body: JSON.stringify({ aksi, data: muatan }), credentials: 'omit', signal: AbortSignal.timeout ? AbortSignal.timeout(/Rekaman$/.test(aksi) ? 300000 : 40000) : undefined })
     .then(r => r.text()).then(selesai).catch(() => tidak(new Error('Tidak terhubung. Periksa internet, lalu coba lagi.')));
 });
 const gagal = e => kabar(e.message, true);
@@ -842,7 +1137,7 @@ function layarMusyrif() {
 }
 
 /* ---------- tugas, rekaman, tilawah, laporan bulanan ---------- */
-let tabM = 'murid', tugasBuka = null, bulanPilih = '';
+let tabM = 'murid', tugasBuka = null, bulanPilih = '', materiPilih = 0;
 const arab = t => String(t).split(/([\u0600-\u06FF][\u0600-\u06FF\s…]*[.؟]?)/).filter(Boolean).map(x => /[\u0600-\u06FF]/.test(x) ? h('bdi', { class: 'ar', dir: 'rtl', lang: 'ar' }, x.trim()) : x);
 const NAMA = { paham: 'Sudah dipahami', ulang: 'Perlu diulang', tunggu: 'Menunggu musyrif', tersimpan: 'Sudah ditulis', '': 'Belum dijawab' };
 const cap = (t, isi) => h('span', { class: 'cap' + (isi ? ' isi' : '') }, t);
@@ -856,7 +1151,7 @@ const tingkat = (k, v, f) => h('div', { class: 'dua', role: 'group' }, ['Belum t
 
 /* murid: tugas setelah pertemuan */
 async function layarTugas() {
-  const daftar = await kirim('daftarTugas', {}), ada = daftar.filter(t => t.buka);
+  const daftar = await kirim('daftarTugas', {}), ada = daftar.filter(t => t.buka).reverse();
   if (!aku || tab !== 'tugas') return;
   const t = ada.find(x => x.id === tugasBuka);
   if (t) return layarSoal(t);
@@ -868,7 +1163,7 @@ async function layarTugas() {
   kabar('');
 }
 const REKAM = ['suara', 'video'], letak = t => t.materi === 'contoh' ? 'Contoh tugas suara' : 'Materi ' + t.materi + ' · Pertemuan ' + t.ke + (t.bagian ? ' · ' + t.bagian : '');
-const arabKah = s => /[\u0621-\u064A]{2}/.test(s);
+const arabKah = s => (s.match(/[\u0621-\u064A]/g) || []).length > 1;
 function layarSoal(t) {
   belumKirim = false;
   const jawab = {}, tulis = q => !REKAM.includes(q.j), bisa = q => q.hasil !== 'paham', baru = (q, i) => tulis(q) && bisa(q) && (jawab[i] || '').trim() && jawab[i].trim() !== q.jawab;
@@ -940,7 +1235,7 @@ function perekam(t, q, i) {
     } catch (e) { arus && arus.getTracks().forEach(x => x.stop()); awal(e && e.name === 'NotAllowedError' ? 'Izin ' + (video ? 'kamera dan mikrofon' : 'mikrofon') + ' belum diberikan. Izinkan di pengaturan browser, atau pilih dari HP.' : 'Perekam tidak bisa dipakai di sini. Pilih rekaman dari HP.'); }
   }
   function rekam(arus, tipe) {
-    const isi = [], m = new MediaRecorder(arus, { mimeType: tipe, audioBitsPerSecond: video ? 48000 : 40000, ...(video && { videoBitsPerSecond: 550000 }) }), w = h('div', { class: 'wkt', role: 'timer' }, '0:00');
+    const isi = [], m = new MediaRecorder(arus, { mimeType: tipe, audioBitsPerSecond: video ? 48000 : 40000, ...(video && { videoBitsPerSecond: 420000 }) }), w = h('div', { class: 'wkt', role: 'timer' }, '0:00');
     let mulaiPada = 0, jamR, gmb, ac, buang = false;
     const bar = h('div', { class: 'bar', 'aria-hidden': 'true' }, Array.from({ length: 21 }, () => h('i', {})));
     const selesai = () => { clearInterval(jamR); cancelAnimationFrame(gmb); ac && ac.close(); arus.getTracks().forEach(x => x.stop()); hentikan = null; };
@@ -977,7 +1272,8 @@ async function layarLain() {
 async function layarMateri() {
   const daftar = await kirim('daftarTugas', {});
   gambar(kepalaAnak(), tabAnak(), h('section', { class: 'bag', style: 'margin-top:20px' }, h('h2', {}, 'Capaian materi'), h('p', { class: 'dim' }, 'Dari tugas setelah pertemuan, tanpa angka.'),
-    daftar.filter(t => t.buka).map(t => h('details', { class: 'kartu' }, h('summary', { style: 'cursor:pointer' }, h('b', {}, t.judul), h('p', { class: 'dim', style: 'margin:4px 0 8px' }, letak(t)), cap(t.keadaan, t.keadaan === 'Sudah dipahami')),
+    !daftar.some(t => t.buka) && h('p', { class: 'kartu' }, 'Belum ada tugas yang dibuka.'),
+    daftar.filter(t => t.buka).reverse().map(t => h('details', { class: 'kartu' }, h('summary', { style: 'cursor:pointer' }, h('b', {}, t.judul), h('p', { class: 'dim', style: 'margin:4px 0 8px' }, letak(t)), cap(t.keadaan, t.keadaan === 'Sudah dipahami')),
       h('p', { style: 'margin:14px 0 4px' }, 'Tujuan: ' + t.tujuan + '.'),
       t.soal.map((q, i) => h('div', { class: 'soal', style: 'padding:14px 0' }, h('div', { class: 'no' }, h('span', {}, 'Soal ' + (i + 1)), cap(NAMA[q.hasil], q.hasil === 'paham')), h('p', {}, arab(q.t)),
         q.jawab && h('blockquote', {}, arab(q.jawab)), !REKAM.includes(q.j) && q.berkas && h('div', { style: 'margin-top:10px' }, lihatFoto(t.id, i)),
@@ -1014,7 +1310,7 @@ async function layarBulanan() {
 /* musyrif */
 async function layarM() { tabM === 'pertemuan' ? await layarPertemuan() : await layarPeriksa(); kabar(''); }
 async function layarPertemuan(pilihan) {
-  const r = await kirim('pertemuan', {}), kd = pilihan || r.murid[0] && r.murid[0].kode, v = {};
+  const r = await kirim('pertemuan', {}), kd = pilihan || r.murid[0] && r.murid[0].kode, v = {}, mt = materiPilih || r.materi;
   const bac = h('input', { type: 'text', id: 'bac', maxlength: '120', placeholder: 'Contoh: Al-Baqarah 1–7' }), ctt = h('textarea', { id: 'ct', maxlength: '400', placeholder: 'Yang sudah baik dan yang perlu dilatih.' });
   const pil = k => { const w = h('div', {}); const isi = () => w.replaceChildren(tingkat(k, v[k], x => { v[k] = x; isi(); })); isi(); return w; };
   const sel = h('select', { id: 'mr' }, r.murid.map(m => h('option', { value: m.kode, selected: m.kode === kd }, m.nama + (m.akhir ? ' · terakhir ' + pendek(m.akhir) : ' · belum pernah'))));
@@ -1024,7 +1320,8 @@ async function layarPertemuan(pilihan) {
       h('div', { class: 'kartu' }, h('label', { for: 'mr', style: 'margin-top:0' }, 'Murid yang membaca'), sel, h('label', { for: 'bac' }, 'Yang dibaca'), bac, h('label', {}, 'Kelancaran'), pil('lancar'), h('label', {}, 'Makhraj'), pil('makhraj'), h('label', {}, 'Tajwid'), pil('tajwid'), h('label', { for: 'ct' }, 'Catatan untuk wali'), ctt, s),
       r.murid.some(m => m.kolaborasi) && h('p', { class: 'jelas' }, 'Wali yang ingin tilawah anaknya diperbaiki: ' + r.murid.filter(m => m.kolaborasi).map(m => m.nama).join(', ') + '.')),
     h('section', { class: 'bag' }, h('h2', {}, 'Setelah kelas: buka tugas'), h('p', { class: 'dim' }, 'Murid baru bisa melihat tugas setelah dibuka.'),
-      r.tugas.map(t => { const b = h('button', { class: t.buka ? '' : 'utama', disabled: t.buka, onclick: async () => { b.disabled = true; try { await kirim('bukaTugas', { id: t.id }); await layarPertemuan(); kabar('Tugas dibuka untuk semua murid'); } catch (e) { gagal(e); b.disabled = false; } } }, t.buka ? 'Sudah dibuka' : 'Buka tugas');
+      h('select', { 'aria-label': 'Materi', style: 'margin:12px 0 4px', onchange: async e => { const y = scrollY; materiPilih = +e.target.value; await layarPertemuan(sel.value); scrollTo(0, y); } }, [...new Set(r.tugas.map(t => t.materi))].filter(Number).map(n => h('option', { value: n, selected: n === mt }, 'Materi ' + n + (n === r.materi ? ' · pekan ini' : '')))),
+      r.tugas.filter(t => t.materi === mt).map(t => { const b = h('button', { class: t.buka ? '' : 'utama', disabled: t.buka, onclick: async () => { b.disabled = true; try { await kirim('bukaTugas', { id: t.id }); await layarPertemuan(); kabar('Tugas dibuka untuk semua murid'); } catch (e) { gagal(e); b.disabled = false; } } }, t.buka ? 'Sudah dibuka' : 'Buka tugas');
         return h('div', { class: 'baris', style: 'align-items:center' }, h('div', {}, h('b', {}, t.judul), h('p', { class: 'dim' }, letak(t))), b); })));
 }
 async function layarPeriksa() {
