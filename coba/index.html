@@ -165,11 +165,15 @@ input[type=text],input[type=email],input[type=date],select,textarea{border-radiu
 .ringkas{margin:10px 0 16px}.baris>.biasa{font-weight:400}
 .kaki{background:#000;color:#fff;margin:56px calc(-1*var(--tepi)) -72px;padding:36px var(--tepi) 0;display:grid;gap:24px}.kaki h2{font-size:clamp(24px,2.4vw,36px);margin-bottom:12px}
 .kaki a{display:flex;gap:14px;align-items:center;color:#fff;text-decoration:none;padding:14px 0;border-top:1px solid #444}.kaki a b{display:block;font-size:17px}.kaki a span span{color:#bbb;font-size:14px}.kaki a:hover b{text-decoration:underline}.kaki .ig{width:26px;height:26px}.kaki .gbr{filter:invert(1)}
+/* akun murid */
+.profil{margin:-20px calc(-1*var(--tepi)) 0}.profil .lembar h1{margin:6px 0 4px}.baiki{list-style:none;counter-reset:b;margin:10px 0 0;padding:0}.baiki li{counter-increment:b;padding:16px 0 18px 40px;border-bottom:1px solid var(--line);position:relative}.baiki li:before{content:counter(b);position:absolute;left:0;top:13px;font:600 24px/1.2 Lora,Georgia,serif}.baiki li>*+*{margin-top:8px}.baiki li>.dim{margin-top:3px}
+.tangga,.maju{display:grid;grid-template-columns:1fr auto;gap:6px 12px;padding:12px 0 14px}.tangga>div,.maju>div{grid-column:1/-1}.tangga>div{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}.tangga i{height:7px;border:1.5px solid #111;border-radius:3px}.tangga i.isi{background:#111}.baiki .tangga{padding:0}
+.maju>div{height:10px;border:1.5px solid #111;border-radius:5px;overflow:hidden}.maju i{display:block;height:100%;background:#111}.maju b,.tangga b{font-weight:600;text-align:end}.bag>h3{margin-top:18px}
 /* masuk */
 .gerbang{display:flex;flex-direction:column-reverse;gap:20px}.gerbang .masuk{width:100%;margin:0 auto}.panggung{margin:0 calc(-1*var(--tepi))}.panggung .gbr{max-height:180px}
 /* layar lebar */
 .petak{display:block}
-@media(max-width:699px){.di-dalam .bilah,.di-jurnal .bilah{display:none}.bilah>span{display:none}.bilah{justify-content:center}.kop{min-height:56px}.merek{font-size:17px}.kop nav button{padding:0 9px;font-size:14px}}
+@media(max-width:699px){.profil .a-mengajar .gbr{max-height:150px}.di-dalam .bilah,.di-jurnal .bilah{display:none}.bilah>span{display:none}.bilah{justify-content:center}.kop{min-height:56px}.merek{font-size:17px}.kop nav button{padding:0 9px;font-size:14px}}
 @media(min-width:700px){.adegan .gbr{max-height:300px}.a-mengajar .gbr{max-height:280px}.pekan{max-width:460px}.pilihan{justify-content:flex-start;padding:0 calc(var(--tepi) - 14px)}.pilihan button{padding:0 14px;font-size:14px}.pilihan i{inset:auto 14px 5px}.pilihan .jeda{margin-inline-start:auto}.kaki{grid-template-columns:1fr auto;align-items:end;column-gap:6vw}.kaki .kata{padding-bottom:40px}.kaki .gbr{height:230px;max-height:none;max-width:none}p,.soal .tanya{max-width:76ch}
  .kisi>:only-child .ringkas{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 28px}.kisi>:only-child .baris{display:block}.kisi>:only-child .baris>*{display:block;text-align:start;max-width:none}.kisi>:only-child .baris>:first-child{font-size:14px;color:var(--dim)}.kisi>:only-child .baris>:last-child{font-size:18px}}
 @media(min-width:900px){
@@ -179,6 +183,7 @@ input[type=text],input[type=email],input[type=date],select,textarea{border-radiu
  .dwi{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 clamp(32px,4vw,72px);align-items:start}
  .petak{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:0 clamp(24px,3vw,48px);align-items:start}
  .dwi>div>.bag:first-child{margin-top:20px!important}.petak.berdua{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .profil .adegan .gbr{height:clamp(200px,17vw,270px)}.profil .lembar{padding-top:24px}.profil .kata{padding-bottom:20px}
  .gerbang{display:grid;grid-template-columns:minmax(340px,1fr) 1.35fr;gap:4vw;align-items:center;min-height:calc(100vh - 150px)}.gerbang .masuk{max-width:420px;margin:0 auto}.panggung{align-self:end;margin:0 calc(-1*var(--tepi)) 0 0}.panggung .gbr,.panggung .a-mengajar .gbr{height:auto;width:100%;max-height:56vh;max-width:none}
 }
 
@@ -2210,12 +2215,49 @@ function layarBeranda() {
   if (m && !m.program.includes('PAI') && m.program.length) tulis('Pilih Program SQ untuk mencatat pertemuan atau membaca jurnal murid.');
   kabar('');
 }
+/* akun murid: yang perlu diperbaiki dan capaiannya, diambil dari penilaian musyrif dan jurnalnya sendiri */
+const TINGKAT_M = ['Belum tampak', 'Mulai tampak', 'Tercapai', 'Mahir'], kurang = v => TINGKAT_M.indexOf(v) >= 0 && TINGKAT_M.indexOf(v) < 2;
+const tangga = (nama, v) => h('div', { class: 'tangga' }, h('span', {}, nama), h('b', {}, v), h('div', { 'aria-hidden': 'true' }, TINGKAT_M.map((_, i) => h('i', { class: i <= TINGKAT_M.indexOf(v) ? 'isi' : '' }))));
+const lajurMaju = (nama, ada, dari, satuan) => h('div', { class: 'maju' }, h('span', {}, nama), h('b', {}, ada + ' dari ' + dari + ' ' + satuan), h('div', { 'aria-hidden': 'true' }, h('i', { style: 'width:' + Math.round(100 * ada / dari) + '%' })));
+const butirBaik = (judul, ket, ...isi) => h('li', {}, h('h3', {}, judul), ket && h('p', { class: 'dim' }, ket), isi);
+async function belajarSQ(p) {
+  d = await kirim('muatSQ', { peran: 'murid', kode: p.kode, pekan: '' }); const s = d.sq, baru = d.sesi[0], tahfidz = s.kelas === 'Tahfidz', nilai = NILAI_SQ.map(([k, n]) => { const x = d.sesi.find(y => y[k]); return x && { n, v: x[k], t: x.tanggal }; }).filter(Boolean);
+  const pesan = d.sesi.find(x => x.koreksi), sendat = tahfidz && +s.surah < 114 ? masihTersendat(tambah(d.kini, 1)) : [], l = s.level, n = Math.min(+s.materi - 1, TAHSIN[l].length), baik = [], capai = [];
+  if (pesan) baik.push(butirBaik('Pesan musyrif', 'Pertemuan ' + pendek(pesan.tanggal) + ' · ' + judulSesi(pesan), h('blockquote', {}, arab(pesan.koreksi))));
+  nilai.filter(x => kurang(x.v)).forEach(x => baik.push(butirBaik(x.n, 'Dinilai ' + pendek(x.t), tangga('Sekarang', x.v))));
+  if (sendat.length) baik.push(butirBaik('Hafalan yang masih tersendat', 'Dari jurnal murajaahmu', h('p', {}, 'Ulangi lagi ' + sendat.map(x => surahKe(x)[1]).join(', ') + '.')));
+  if (baik.length && s.latihan) baik.push(butirBaik('Cara melatihnya', 'Latihan sampai pertemuan berikutnya', h('p', {}, arab(s.latihan))));
+  if (tahfidz) { const k = +s.surah, th = k ? surahKe(k)[4] : 12, dft = SURAH.filter(x => x[4] === th); capai.push(lajurMaju('Tahap hafalan ' + th, dft.filter(x => x[0] > k).length, dft.length, 'surah selesai')); }
+  capai.push(lajurMaju(LEVEL[l], n, TAHSIN[l].length, 'materi selesai'), nilai.length > 0 && [h('h3', {}, 'Penilaian terakhir'), nilai.map(x => tangga(x.n, x.v))]);
+  return { letak: letakSQ(s), baik, capai, ada: !!baru };
+}
+async function belajarPAI(p) {
+  const ke = { peran: 'murid', kode: p.kode }, [t, r] = await Promise.all([kirim('daftarTugas', ke), kirim('tilawah', ke)]), buka = t.filter(x => x.buka && x.materi !== 'contoh').reverse(), til = r.daftar[0], nilai = til ? [['Kelancaran', til.lancar], ['Makhraj', til.makhraj], ['Tajwid', til.tajwid]].filter(([, v]) => v) : [], baik = [], capai = [];
+  const kerja = x => { aku = { ...p }; tab = 'tugas'; tugasBuka = x.id; scrollTo(0, 0); layarTugas().catch(gagal); }, jml = (...k) => buka.filter(x => k.includes(x.keadaan)).length;
+  buka.filter(x => x.keadaan === 'Perlu diulang').forEach(x => baik.push(butirBaik(x.judul, letak(x), x.soal.filter(q => q.hasil === 'ulang').map(q => [h('p', {}, arab(q.t)), q.catatan && h('blockquote', {}, arab(q.catatan))]), h('button', { class: 'utama', onclick: () => kerja(x) }, 'Perbaiki sekarang'))));
+  nilai.filter(([, v]) => kurang(v)).forEach(([n, v]) => baik.push(butirBaik(n + ' tilawah', til.bacaan + ' · dinilai ' + pendek(til.tanggal), tangga('Sekarang', v))));
+  buka.filter(x => ['Belum dikerjakan', 'Belum selesai'].includes(x.keadaan)).forEach(x => baik.push(butirBaik(x.judul, letak(x) + ' · ' + x.keadaan.toLowerCase(), h('button', { onclick: () => kerja(x) }, 'Kerjakan'))));
+  if (buka.length) capai.push(lajurMaju('Tugas', jml('Sudah dipahami'), buka.length, 'sudah dipahami'), jml('Menunggu musyrif') > 0 && h('p', { class: 'dim', style: 'margin-top:8px' }, jml('Menunggu musyrif') + ' tugas sedang menunggu diperiksa musyrif.'));
+  if (nilai.length) capai.push(h('h3', {}, 'Tilawah, ' + pendek(til.tanggal)), nilai.map(([n, v]) => tangga(n, v)));
+  return { letak: 'Program PAI', baik, capai, ada: buka.length + nilai.length > 0 };
+}
+function layarAkunMurid(akunku) {
+  const p = prof[0], ket = h('p', { class: 'pesan' }, 'Program ' + p.program), kiri = h('div', {}, h('p', { class: 'dim', style: 'margin-top:20px' }, 'Memuat capaianmu…')), kanan = h('div', {}, akunku);
+  gambar(h('section', { class: 'profil' }, h('div', { class: 'lembar' }, h('div', { class: 'kata' }, h('p', { class: 'kecil' }, 'Akun murid'), h('h1', {}, p.murid), ket), adegan('mengajar')), tanah()), h('div', { class: 'dwi' }, kiri, kanan)); kabar('');
+  const muat = () => (p.program === 'SQ' ? belajarSQ(p) : belajarPAI(p)).then(r => { if (!kiri.isConnected) return; ket.textContent = r.letak;
+    kiri.replaceChildren(h('section', { class: 'bag' }, h('h2', {}, 'Yang perlu diperbaiki'), r.baik.length ? [h('p', { class: 'dim' }, 'Mulai dari yang paling atas.'), h('ol', { class: 'baiki' }, r.baik)] : h('p', { style: 'margin-top:8px' }, r.ada ? 'Belum ada yang perlu diperbaiki. Lanjutkan latihanmu seperti biasa.' : 'Belum ada penilaian dari musyrif. Isinya muncul setelah pertemuan dicatat.')));
+    r.capai.length && kanan.prepend(h('section', { class: 'bag' }, h('h2', {}, 'Capaianku'), h('p', { class: 'dim' }, 'Hanya untukmu, orang tuamu, dan musyrif. Tanpa peringkat.'), r.capai)); })
+    .catch(e => { if (kiri.isConnected && sesi) kiri.replaceChildren(h('p', { style: 'margin:20px 0 12px' }, e.message), h('button', { onclick: muat }, 'Coba lagi')); });
+  muat();
+}
 function layarAkun() {
   aku = null; letakKini = 'akun'; const w = peranku('wali'), pakaiNama = akun && !akun.includes('@'), daftar = h('div', { class: 'kisi' });
   const isi = p => h('section', { class: 'kartu' }, h('h3', {}, p.murid), h('p', { class: 'dim', style: 'margin:4px 0 ' + (p.akun ? '12px' : '0') }, !p.termuat ? 'Memuat…' : p.akun ? 'Username: ' + p.akun.username + (p.akun.ada ? '' : ' · belum ada kata sandi') : 'Username belum dibuat. Hubungi musyrif bila ' + p.murid + ' perlu masuk sendiri.'),
     p.akun && h('button', { class: p.akun.ada ? '' : 'utama', onclick: () => layarBuatSandi(p) }, p.akun.ada ? 'Ganti kata sandi' : 'Buat kata sandi'));
   const segar = () => daftar.replaceChildren(...w.map(isi));
   segar(); w.filter(p => !p.termuat).forEach(p => ringkasAnak(p).then(segar).catch(gagal));
+  const akunku = h('section', { class: 'bag' }, h('h2', {}, 'Akun saya'), barisUtama(pakaiNama ? 'Username' : 'Email', akun, true), pakaiNama && h('p', { class: 'dim', style: 'margin-top:10px' }, 'Ingin mengganti kata sandi? Minta Ayah atau Bunda menggantinya di akun wali.'), ajakInstal(), h('button', { style: 'margin-top:18px', onclick: tanyaKeluar }, 'Keluar'));
+  if (!adaBeranda() && prof.length === 1) return layarAkunMurid(akunku);
   gambar(h('header', { class: 'atas' }, h('div', {}, h('h1', {}, 'Akun'), h('p', { class: 'dim', style: 'margin-top:6px' }, adaBeranda() ? namaku() : prof[0].murid))),
     h('section', { class: 'bag', style: 'margin-top:20px' }, h('h2', {}, 'Akun saya'), barisUtama(pakaiNama ? 'Username' : 'Email', akun, true), barisUtama('Masuk sebagai', [...new Set(prof.map(p => besar(p.peran)))].join(', '), true), pakaiNama && h('p', { class: 'dim', style: 'margin-top:10px' }, 'Ingin mengganti kata sandi? Minta Ayah atau Bunda menggantinya di akun wali.')),
     w.length > 0 && h('section', { class: 'bag' }, h('h2', {}, 'Akun anak'), h('p', { class: 'dim' }, 'Setiap anak masuk dengan username dan kata sandinya sendiri.'), daftar),
