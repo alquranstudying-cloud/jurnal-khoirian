@@ -590,7 +590,7 @@ async function layarMateri() {
   gambar(kepalaAnak(), tabAnak(), h('section', { class: 'bag', style: 'margin-top:20px' }, h('h2', {}, 'Capaian materi'), h('p', { class: 'dim' }, 'Dari tugas setelah pertemuan, tanpa angka.'),
     !daftar.some(t => t.buka) && h('p', { class: 'kartu' }, 'Belum ada tugas yang dibuka.'),
     daftar.filter(t => t.buka).reverse().map(t => h('details', { class: 'kartu' }, h('summary', { style: 'cursor:pointer' }, h('b', {}, t.judul), h('p', { class: 'dim', style: 'margin:4px 0 8px' }, letak(t)), cap(t.keadaan, t.keadaan === 'Sudah dipahami')),
-      h('p', { style: 'margin:14px 0 4px' }, 'Tujuan: ' + t.tujuan + '.'),
+      h('p', { style: 'margin:14px 0 4px' }, 'Tujuan: ' + tujuan(t.tujuan) + '.'),
       t.soal.map((q, i) => h('div', { class: 'soal', style: 'padding:14px 0' }, h('div', { class: 'no' }, h('span', {}, 'Soal ' + (i + 1) + lvl(q)), cap(NAMA[q.hasil], q.hasil === 'paham')), h('p', {}, arab(q.t)),
         q.jawab && h('blockquote', {}, arab(q.jawab)), !REKAM.includes(q.j) && q.berkas && h('div', { style: 'margin-top:10px' }, lihatFoto(t.id, i)),
         ['suara', 'video'].includes(q.j) && q.hasil && h('div', { style: 'margin-top:10px' }, putarDari(t.id, i, q.j === 'video')),
@@ -605,8 +605,15 @@ async function layarTilawah() {
       : wali ? [h('p', { style: 'margin-top:8px' }, 'Bila ingin dibimbing lebih lanjut, tilawahnya bisa diperbaiki di program Al-Qur’an Studying, di luar jadwal PAI.'), b] : h('p', { class: 'dim', style: 'margin-top:8px' }, 'Wali belum meminta.')));
 }
 const namaBulan = b => ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'][+b.slice(5) - 1] + ' ' + b.slice(0, 4);
+/* Semester 1 Program PAI: hari yang masih diingatkan ikut dihitung, karena pengingat dikurangi bertahap (keputusan Ahmad, 2 Januari 2027) */
+function usulAdab(r) {
+  if (sqKah() || !r.usul) return r.usul;
+  const a = r.adab, tampak = a.sendiri + a.diingatkan;
+  return tampak * 7 >= r.hari * 5 ? 'Tercapai' : tampak ? 'Mulai tampak' : 'Belum tampak';
+}
+const tujuan = s => s.replace('di rumah tanpa diingatkan', 'di rumah secara rutin, boleh dengan pengingat').replace('setiap hari tanpa diingatkan', 'setiap hari, boleh dengan pengingat');
 async function layarBulanan() {
-  const r = await kirim('bulanan', { bulan: bulanPilih }), m = aku.peran === 'musyrif', s = r.isi, v = { adab: s ? s.adab : r.usul, kelas: s ? s.kelas : '' };
+  const r = await kirim('bulanan', { bulan: bulanPilih }), m = aku.peran === 'musyrif', s = r.isi, usul = r.usul = usulAdab(r), v = { adab: s ? s.adab : usul, kelas: s ? s.kelas : '' };
   const baris = (a, b) => h('div', { class: 'baris' }, h('span', {}, a), h('span', {}, b));
   const ctt = h('textarea', { id: 'cb', maxlength: '600', value: s ? s.catatan : '', placeholder: 'Satu perubahan yang terlihat, dan satu yang dilatih bulan depan.' });
   const pil = k => { const w = h('div', {}); const isi = () => w.replaceChildren(tingkat(k, v[k], x => { v[k] = x; isi(); })); isi(); return w; };
@@ -620,7 +627,7 @@ async function layarBulanan() {
     (m || s) && h('section', { class: 'bag' }, h('h2', {}, 'Catatan musyrif'), m ? [h('label', { for: 'cb' }, 'Untuk wali'), ctt, b] : s.catatan ? h('blockquote', { style: 'margin-top:10px' }, s.catatan) : h('p', { class: 'dim' }, 'Tidak ada catatan.'), s && h('p', { class: 'dim', style: 'margin-top:10px' }, 'Dikirim ' + s.waktu)),
     h('section', { class: 'bag' }, h('h2', {}, 'Dari jurnal harian'), h('p', { class: 'dim' }, 'Catatan pengingat, bukan nilai.'),
       baris((sqKah() ? 'Aksi' : 'Adab') + ' dikerjakan tanpa diingatkan', r.adab.sendiri + ' hari'), baris((sqKah() ? 'Aksi' : 'Adab') + ' dikerjakan setelah diingatkan', r.adab.diingatkan + ' hari'), baris('Shalat tanpa diingatkan', r.shalat.sendiri + ' kali'), baris('Shalat setelah diingatkan', r.shalat.diingatkan + ' kali'), baris('Shalat berjamaah', r.shalat.jamaah + ' kali'), baris('Shalat diqadha', r.shalat.qadha + ' kali'), baris('Tilawah di rumah', r.tilawah + ' hari')),
-    !m && s && h('section', { class: 'bag' }, h('h2', {}, 'Arti tingkat'), [['Belum tampak', 'belum terlihat meski sudah diingatkan'], ['Mulai tampak', 'terlihat bila diingatkan atau dibantu'], ['Tercapai', 'terlihat rutin tanpa diingatkan'], ['Mahir', 'terlihat rutin dan memberi contoh']].map(([a, n]) => h('p', { style: 'margin-top:6px' }, h('b', {}, a), ': ' + n + '.'))));
+    !m && s && h('section', { class: 'bag' }, h('h2', {}, 'Arti tingkat'), [['Belum tampak', 'belum terlihat meski sudah diingatkan'], ['Mulai tampak', sqKah() ? 'terlihat bila diingatkan atau dibantu' : 'baru sesekali terlihat, meski sudah diingatkan'], ['Tercapai', sqKah() ? 'terlihat rutin tanpa diingatkan' : 'terlihat rutin, dan masih boleh diingatkan'], ['Mahir', 'terlihat rutin dan memberi contoh']].map(([a, n]) => h('p', { style: 'margin-top:6px' }, h('b', {}, a), ': ' + n + '.'))));
 }
 
 /* musyrif */
