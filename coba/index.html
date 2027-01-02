@@ -109,6 +109,7 @@ input[type=text],input[type=email],input[type=date],select,textarea{border-radiu
  .tab button:hover{color:#111}
 }
 .kartu>:first-child>label:first-child{margin-top:0}
+.sandi{display:flex;gap:8px}.sandi input{flex:1}.masuk .sandi button{flex:none}input[type=password]{width:100%;border:1px solid #bbb;border-radius:10px;padding:9px 12px;background:#fff;font-size:16px}.utuh{overflow-wrap:anywhere;white-space:pre-wrap}
 .program{margin-top:16px}@media(min-width:700px){.program{width:max-content}.program button{padding:0 18px}}
 @media(max-width:380px){.pil button{font-size:13px}}
 </style>
@@ -208,7 +209,7 @@ function kalenderAwal_() {
 function doGet() {
   let drive = 'belum tersambung';
   try { folder_().getName(); drive = 'tersambung'; } catch (e) { /* izin belum diberikan */ }
-  return ContentService.createTextOutput('Server Jurnal Khoirian aktif. Versi 4. Drive ' + drive + '.');
+  return ContentService.createTextOutput('Server Jurnal Khoirian aktif. Versi 5. Drive ' + drive + '.');
 }
 
 function doPost(e) {
@@ -239,6 +240,7 @@ function galat_(pesan, masukLagi) {
 /* ---------- Masuk dengan kode email ---------- */
 function mintaKode_(d) {
   const email = rapiEmail_(d.email);
+  if (email && pakaiUsername_(email)) { periksaUsername_(email); return { sandi: true }; }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw galat_('Tulis alamat email dengan lengkap.');
   return kunci_(function () {
     const c = CacheService.getScriptCache(), k = acak_(email);
@@ -267,14 +269,18 @@ function masuk_(d) {
       throw galat_('Kode belum cocok. Periksa lagi emailnya.');
     }
     c.remove('k' + k);
-    const token = Utilities.getUuid() + Utilities.getUuid();
-    const p = PropertiesService.getScriptProperties(), semua = p.getProperties(), kini = Date.now();
-    Object.keys(semua).forEach(function (x) {
-      if (x.indexOf('sesi_') === 0 && JSON.parse(semua[x]).sampai < kini) p.deleteProperty(x);
-    });
-    p.setProperty('sesi_' + acak_(token), JSON.stringify({ email: email, sampai: kini + UMUR_SESI * 864e5 }));
-    return { token: token, email: email, profil: daftarProfil_(email) };
+    return sesiBaru_(email);
   });
+}
+
+function sesiBaru_(email) {
+  const token = Utilities.getUuid() + Utilities.getUuid();
+  const p = PropertiesService.getScriptProperties(), semua = p.getProperties(), kini = Date.now();
+  Object.keys(semua).forEach(function (x) {
+    if (x.indexOf('sesi_') === 0 && JSON.parse(semua[x]).sampai < kini) p.deleteProperty(x);
+  });
+  p.setProperty('sesi_' + acak_(token), JSON.stringify({ email: email, sampai: kini + UMUR_SESI * 864e5 }));
+  return { token: token, email: email, profil: daftarProfil_(email) };
 }
 
 function keluar_(d) {
@@ -293,9 +299,11 @@ function emailSesi_(token) {
 }
 
 function barisPengguna_(email) {
-  return baca_('Pengguna').filter(function (b) {
-    return rapiEmail_(b.email) === email && b.aktif.toLowerCase() === 'ya' && ['murid', 'wali', 'musyrif'].indexOf(b.peran.toLowerCase()) >= 0;
+  const ada = baca_('Pengguna').filter(function (b) {
+    return email && rapiEmail_(b.email) === email && b.aktif.toLowerCase() === 'ya' && ['murid', 'wali', 'musyrif'].indexOf(b.peran.toLowerCase()) >= 0;
   });
+  // Username hanya untuk satu murid. Wali dan musyrif selalu memakai email.
+  return !pakaiUsername_(email) || (ada.length === 1 && ada[0].peran.toLowerCase() === 'murid' && ada[0].kode_murid.indexOf(',') < 0) ? ada : [];
 }
 
 function kodeDari_(b, murid) {
@@ -364,7 +372,7 @@ function muat_(d) {
       if (b.sunnah_pilihan) rencana = { sunnah_pilihan: b.sunnah_pilihan, sunnah_setelah: b.sunnah_setelah };
       if (b.mulai === mulai) ini = b;
     });
-  return Object.assign(bacaan_(d.kode, mulai), { kini: kini, pekan: mulai, kalender: kal, hari: hari, pekanan: ini, rencana: rencana,
+  return Object.assign(bacaan_(d.kode, mulai), { akun: akunMurid_(d), kini: kini, pekan: mulai, kalender: kal, hari: hari, pekanan: ini, rencana: rencana,
     batas: tambah_(kini, -BATAS_MUNDUR), ramadhan: [a.ramadhan_mulai || '', a.ramadhan_selesai || ''] });
 }
 
@@ -595,6 +603,7 @@ function bukaTugas_(d) {
     return baru.map(function (b) { return b[1]; });
   });
   kabari_('murid', dibuka, function (nama) { const s = SOAL[d.id]; return ['Tugas hari ini di Jurnal Khoirian', 'Tugas "' + s.judul + '" (' + letak_(d.id) + ') untuk ' + nama + ' sudah bisa dikerjakan hari ini.\n\nBuka Jurnal Khoirian, lalu pilih Tugas:']; });
+  kabari_('wali', tanpaEmail_(dibuka), function (nama) { const s = SOAL[d.id]; return ['Tugas ' + nama + ' hari ini di Jurnal Khoirian', 'Tugas "' + s.judul + '" (' + letak_(d.id) + ') untuk ' + nama + ' sudah bisa dikerjakan hari ini. Mohon Ayah atau Bunda mengingatkannya. Ia mengerjakannya dari akunnya sendiri, di bagian Tugas.\n\nJurnal Khoirian:']; });
   return {};
 }
 /** Satu kartu untuk satu tugas satu murid, supaya musyrif memeriksa sekali jalan. */
@@ -641,9 +650,14 @@ function penerima_(peran, kode) {
   baca_('Pengguna').forEach(function (b) {
     if (b.aktif.toLowerCase() !== 'ya' || b.peran.toLowerCase() !== peran) return;
     const e = rapiEmail_(b.email), k = kodeDari_(b, murid).filter(function (x) { return !kode || kode.indexOf(x) >= 0; });
-    if (e && k.length) untuk[e] = (untuk[e] || []).concat(k).filter(function (x, i, s) { return s.indexOf(x) === i; });
+    if (e && !pakaiUsername_(e) && k.length) untuk[e] = (untuk[e] || []).concat(k).filter(function (x, i, s) { return s.indexOf(x) === i; });
   });
   return untuk;
+}
+/** Murid yang masuk dengan username tidak punya email, jadi pengingatnya dikirim ke wali. */
+function tanpaEmail_(kode) {
+  const ada = penerima_('murid', kode), punya = Object.keys(ada).reduce(function (s, e) { return s.concat(ada[e]); }, []);
+  return kode.filter(function (k) { return punya.indexOf(k) < 0 && usernameMurid_(k); });
 }
 function nama_(kode) { const n = {}; muridAktif_().forEach(function (m) { n[m.kode] = m.nama; }); return kode.map(function (k) { return n[k]; }).join(', '); }
 /** Satu orang menerima satu email, walaupun mendampingi beberapa murid. */
@@ -663,9 +677,13 @@ function pengingatSore() {
     if (['Belum dikerjakan', 'Belum selesai'].indexOf(keadaan_(SOAL[b.id], tugasMurid_(b.id, b.kode), true)) < 0) return;
     (belum[b.kode] = belum[b.kode] || []).push(b.id);
   });
-  const m = penerima_('murid', Object.keys(belum));
+  const baris_ = function (kode) { return kode.map(function (k) { return belum[k].map(function (id) { return '- ' + nama_([k]) + ': ' + SOAL[id].judul + ' (' + letak_(id) + ')'; }).join('\n'); }); };
+  const m = penerima_('murid', Object.keys(belum)), w = penerima_('wali', tanpaEmail_(Object.keys(belum)));
+  Object.keys(w).forEach(function (e) {
+    surat_(e, 'Tugas ' + nama_(w[e]) + ' belum selesai', 'Tugas yang belum selesai:\n' + baris_(w[e]).join('\n') + '\n\nMohon Ayah atau Bunda mengingatkannya. Ia mengerjakannya dari akunnya sendiri, di bagian Tugas.\n\nJurnal Khoirian:');
+  });
   Object.keys(m).forEach(function (e) {
-    const baris = m[e].map(function (k) { return belum[k].map(function (id) { return '- ' + nama_([k]) + ': ' + SOAL[id].judul + ' (' + letak_(id) + ')'; }).join('\n'); });
+    const baris = baris_(m[e]);
     surat_(e, 'Tugasmu belum selesai', 'Tugas yang belum selesai:\n' + baris.join('\n') + '\n\nKerjakan sebentar sebelum tidur. Buka Jurnal Khoirian, lalu pilih Tugas:');
   });
   if (new Date(hari + 'T00:00:00Z').getUTCDay() === 0) ingatkanParaf_();
@@ -778,7 +796,7 @@ function muatSQ_(d) {
   const ambil = function (n) { baca_(n).forEach(function (b) { if (b.kode === d.kode && b.tanggal >= mulai && b.tanggal <= akhir) hari[b.tanggal] = Object.assign(hari[b.tanggal] || {}, b); }); };
   ambil('Harian'); ambil('SQHarian');
   const cari = function (n) { return baca_(n).filter(function (b) { return b.kode === d.kode && b.mulai === mulai; })[0] || {}; };
-  return Object.assign(bacaan_(d.kode, mulai), { kini: kini, pekan: mulai, kalender: kal, hari: hari, pekanan: cari('Pekanan'), tadabbur: cari('Tadabbur'), sq: s, sesi: sesi_(d.kode), batas: tambah_(kini, -BATAS_MUNDUR), ramadhan: [a.ramadhan_mulai || '', a.ramadhan_selesai || ''] });
+  return Object.assign(bacaan_(d.kode, mulai), { akun: akunMurid_(d), kini: kini, pekan: mulai, kalender: kal, hari: hari, pekanan: cari('Pekanan'), tadabbur: cari('Tadabbur'), sq: s, sesi: sesi_(d.kode), batas: tambah_(kini, -BATAS_MUNDUR), ramadhan: [a.ramadhan_mulai || '', a.ramadhan_selesai || ''] });
 }
 
 function simpanHariSQ_(d) {
@@ -919,6 +937,79 @@ function simpanBacaan_(d) {
     else tulis_('SQHarian', ['tanggal', 'kode'], { tanggal: t, kode: d.kode, murajaah: tanda, diubah: waktu_() });
   });
   return {};
+}
+
+/* ---------- Murid tanpa email: username dan kata sandi yang dibuat wali ---------- */
+/* Di lembar Pengguna, kolom email milik murid diisi username (tanpa @). Kata sandinya tidak disimpan di Sheet:
+   yang disimpan hanya sidik acaknya, di penyimpanan skrip, jadi tidak ada yang bisa membacanya kembali. */
+const SALAH_SANDI = 5, KUNCI_SANDI = 900;      // lima kali salah, terkunci 15 menit
+const SANDI_UMUM = ['password', 'sandi', 'katasandi', 'rahasia', 'bismillah', 'alhamdulillah', 'assalamualaikum', 'allah', 'allahuakbar', 'muhammad', 'alquran', 'quran', 'indonesia', 'khoirian', 'khoirianclass', 'jurnal', 'jurnalkhoirian', 'sayang', 'santri', 'murid', 'admin', 'iloveyou'];
+Object.assign(AKSI_TAMBAHAN, { masukSandi: masukSandi_, aturSandi: aturSandi_ });
+
+function pakaiUsername_(x) { return x.indexOf('@') < 0; }
+function rapiSandi_(s) { return String(s == null ? '' : s).normalize('NFC').trim(); }
+function sidik_(sandi, garam) { let x = garam + sandi; for (let i = 0; i < 200; i++) x = acak_(garam + x); return x; }
+function kunciSandi_(username) { return 'sandi_' + acak_(username); }
+function bacaSandi_(username) { const s = PropertiesService.getScriptProperties().getProperty(kunciSandi_(username)); return s ? JSON.parse(s) : null; }
+
+/** Username murid ini, atau kosong bila ia masuk dengan email. */
+function usernameMurid_(kode) {
+  const b = baca_('Pengguna').filter(function (x) { return x.peran.toLowerCase() === 'murid' && x.kode_murid === kode && x.email && pakaiUsername_(x.email); })
+    .filter(function (x) { return barisPengguna_(rapiEmail_(x.email)).length; })[0];
+  return b ? rapiEmail_(b.email) : '';
+}
+/** Hanya untuk wali dan musyrif: apakah murid ini sudah punya kata sandi. */
+function akunMurid_(d) {
+  if (d.peran === 'murid') return null;
+  const u = usernameMurid_(d.kode); return u ? { username: u, ada: !!bacaSandi_(u) } : null;
+}
+
+function periksaUsername_(u) {
+  if (!/^[a-z0-9._-]{3,30}$/.test(u)) throw galat_('Tulis email dengan lengkap, atau username tanpa spasi.');
+  if (!barisPengguna_(u).length) throw galat_('Username ini belum terdaftar. Periksa penulisannya, atau hubungi musyrif.');
+  if (!bacaSandi_(u)) throw galat_('Kata sandinya belum dibuat. Minta Ayah atau Bunda membuatnya di akun wali.');
+}
+
+function masukSandi_(d) {
+  const u = rapiEmail_(d.email);
+  return kunci_(function () {
+    periksaUsername_(u);
+    const c = CacheService.getScriptCache(), g = 'g' + acak_(u), salah = Number(c.get(g) || 0), s = bacaSandi_(u);
+    if (salah >= SALAH_SANDI) throw galat_('Sudah lima kali salah. Coba lagi 15 menit lagi, atau minta Ayah atau Bunda membuat kata sandi baru.');
+    if (sidik_(rapiSandi_(d.sandi), s.garam) !== s.sidik) {
+      c.put(g, String(salah + 1), KUNCI_SANDI);
+      throw galat_(salah + 1 >= SALAH_SANDI ? 'Sudah lima kali salah. Coba lagi 15 menit lagi, atau minta Ayah atau Bunda membuat kata sandi baru.' : 'Kata sandi belum cocok. Periksa huruf besar dan kecilnya.');
+    }
+    c.remove(g);
+    return sesiBaru_(u);
+  });
+}
+
+/** Isinya bebas. Yang ditolak hanya yang terlalu pendek atau mudah ditebak. */
+function cekSandi_(sandi, username, nama) {
+  const n = Array.from(sandi).length, t = sandi.toLowerCase().replace(/\s+/g, ''), inti = t.replace(/[0-9\W_]+/g, '');
+  if (n < 6) throw galat_('Kata sandi paling sedikit 6 karakter.');
+  if (n > 64) throw galat_('Kata sandi paling banyak 64 karakter.');
+  const deret = ['01234567890123456789', 'abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+  const urut = deret.some(function (x) { return x.indexOf(t) >= 0 || x.split('').reverse().join('').indexOf(t) >= 0; });
+  const kata = nama.toLowerCase().split(/[^a-z]+/).filter(function (x) { return x.length > 2; });
+  const dekat = kata.concat([kata.join(''), username.replace(/[^a-z]/g, '')], SANDI_UMUM, ['qwerty', 'abc', 'abcdef']);
+  if (new Set(Array.from(t)).size < 3 || urut || (inti && dekat.indexOf(inti) >= 0)) throw galat_('Kata sandi ini mudah ditebak. Hindari nama murid dan angka berurutan. Dua kata yang tidak berhubungan sudah cukup aman.');
+}
+
+function aturSandi_(d) {
+  const z = izin_(d, ['wali', 'musyrif'], d.kode), sandi = rapiSandi_(d.sandi);
+  return kunci_(function () {
+    const u = usernameMurid_(d.kode);
+    if (!u) throw galat_('Murid ini masuk dengan email, jadi tidak memakai kata sandi.');
+    cekSandi_(sandi, u, z.murid.filter(function (m) { return m.kode === d.kode; })[0].nama);
+    const p = PropertiesService.getScriptProperties(), garam = Utilities.getUuid(), semua = p.getProperties();
+    p.setProperty(kunciSandi_(u), JSON.stringify({ garam: garam, sidik: sidik_(sandi, garam), diubah: waktu_(), oleh: d.peran }));
+    // HP yang masih masuk dengan kata sandi lama dikeluarkan.
+    Object.keys(semua).forEach(function (x) { if (x.indexOf('sesi_') === 0 && JSON.parse(semua[x]).email === u) p.deleteProperty(x); });
+    CacheService.getScriptCache().remove('g' + acak_(u));
+    return { username: u };
+  });
 }
 
 /* ========== Soal 17 materi, empat soal setiap pertemuan ==========
@@ -1229,8 +1320,14 @@ put('Pekanan',['2027-02-22','Q02','','','','Aku menulis tiga hal yang kupunya: a
 ['M01','M02','M03','M04','M05','M06','Q01','Q02'].forEach((k,i)=>{B.forEach(([a,b],j)=>{if((i+j)%5===4)return;const t=tambah_('2027-02-20',j);_S.Bacaan.d.push([t,k,'tilawah',JSON.stringify({b:[{s:2,d:a,a:2,k:b}]}),'']);tulis('Harian',r=>r[0]===t&&r[1]===k,'ya')})});
 [['2027-02-20',{b:[{s:114,a:103}],t:[106]}],['2027-02-21',{b:[{s:106,a:106},{s:105,a:105},{s:104,a:104}],t:[]}],['2027-02-22',{b:[{s:114,a:103}],t:[]}],['2027-02-23',{b:[{s:114,a:103}],t:[104]}],['2027-02-25',{b:[{s:114,a:102}],t:[104,102]}],['2027-02-26',{b:[{s:104,a:104},{s:102,a:102}],t:[102]}],['2027-02-27',{b:[{s:114,a:102}],t:[107,102]}]].forEach(([t,o])=>{_S.Bacaan.d.push([t,'Q02','murajaah',JSON.stringify(o),'']);tulis('SQHarian',r=>r[0]===t&&r[1]==='Q02','ya')})}
 
+/* contoh akun murid tanpa email: murid.s sudah punya kata sandi, murid.t belum */
+_S.Pengguna.d.push(['murid.s','murid','Q01','Murid S (Tahsin)','ya'],['murid.t','murid','Q02','Murid T (Tahfidz)','ya']);
+_P[kunciSandi_('murid.s')]=JSON.stringify({garam:'x',sidik:sidik_('sungai biru','x')});
+
 window.SERVER_CONTOH=panggil;
 window.PROFIL_CONTOH=()=>{const e='coba@contoh.id';panggil('mintaKode',JSON.stringify({email:e}));return JSON.parse(panggil('masuk',JSON.stringify({email:e,kode:SURAT.at(-1).body.match(/\d{6}/)[0]}))).isi};
+window.panelContoh=(h)=>h('div',{class:'coba'},h('b',{},'Untuk mencoba'),h('p',{class:'dim',style:'margin-top:6px'},'Murid: username murid.s, kata sandi sungai biru.'),h('p',{class:'dim'},'Wali dan musyrif: email coba@contoh.id. Kodenya muncul di halaman berikutnya.'));
+window.kodeContoh=(h)=>h('div',{class:'coba masuk'},h('p',{},'Kode contoh: '+SURAT.at(-1).body.match(/\d{6}/)[0]));
 </script>
 
 <script>
@@ -1285,13 +1382,13 @@ function ajakInstal() {
 const ingat = { ambil() { try { return localStorage.getItem('jurnal-email') || '' } catch { return '' } }, taruh(v) { try { localStorage.setItem('jurnal-email', v) } catch {} } };
 function layarMasuk(pesan) {
   kabar(''); aku = null;
-  const em = h('input', { type: 'email', id: 'email', autocomplete: 'email', placeholder: 'nama@email.com', value: ingat.ambil() }), s = h('p', { class: 'salah', role: 'alert' }, pesan || '');
+  const em = h('input', { type: 'text', id: 'email', autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', value: ingat.ambil() }), s = h('p', { class: 'salah', role: 'alert' }, pesan || '');
   const b = h('button', { class: 'utama', type: 'submit' }, 'Masuk');
   gambar(h('div', { class: 'masuk' }, h('img', { src: 'data:image/png;base64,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', alt: '' }), h('h1', {}, 'Jurnal Khoirian'), h('p', { class: 'dim', style: 'margin-top:8px' }, 'Khoirian Class'),
     h('form', { novalidate: true, style: 'margin-top:26px', onsubmit: async e => { e.preventDefault(); b.disabled = true; s.textContent = '';
-        try { const email = em.value.trim(); const r = await kirim('mintaKode', { email }); ingat.taruh(email); layarKode(email, r.terkirim); } catch (x) { s.textContent = x.message; b.disabled = false; } } },
-      h('label', { for: 'email' }, 'Email'), em, b, s),
-    h('p', { class: 'dim', style: 'margin-top:14px' }, 'Pakai email yang didaftarkan ke Khoirian Class. Kode masuk dikirim ke email itu, jadi tidak perlu kata sandi.'), ajakInstal()),
+        try { const email = em.value.trim(); const r = await kirim('mintaKode', { email }); ingat.taruh(email); r.sandi ? layarSandi(email) : layarKode(email, r.terkirim); } catch (x) { s.textContent = x.message; b.disabled = false; } } },
+      h('label', { for: 'email' }, 'Email atau username'), em, b, s),
+    h('p', { class: 'dim', style: 'margin-top:14px' }, 'Wali dan musyrif masuk dengan email, lalu kode yang dikirim ke email itu. Murid masuk dengan username dan kata sandi yang dibuat orang tua.'), ajakInstal()),
     window.panelContoh && window.panelContoh(h, terima));
 }
 function layarKode(email, terkirim) {
@@ -1302,6 +1399,35 @@ function layarKode(email, terkirim) {
     h('h1', {}, 'Masukkan kode'), h('p', { style: 'margin-top:10px' }, terkirim ? 'Kode enam angka sudah dikirim ke ' + email + '. Kodenya berlaku 10 menit.' : 'Kode enam angka hanya dikirim kalau ' + email + ' sudah terdaftar di Khoirian Class. Kodenya berlaku 10 menit.'),
     h('label', { for: 'kode' }, 'Kode masuk'), k, b, s, h('p', { class: 'dim', style: 'margin-top:14px' }, 'Tidak ada kode yang masuk? Periksa folder spam. Kalau tetap tidak ada, ' + (terkirim ? 'tekan Ganti email untuk mengirim ulang, atau hubungi musyrif.' : 'mungkin emailnya salah tulis atau belum terdaftar. Tekan Ganti email, atau hubungi musyrif.')),
     h('button', { type: 'button', style: 'margin-top:12px', onclick: () => layarMasuk() }, 'Ganti email')), window.kodeContoh && window.kodeContoh(h, email));
+  k.focus();
+}
+const murni = { autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: '64' };
+function layarSandi(username) {
+  const k = h('input', { type: 'password', id: 'sandi', autocomplete: 'current-password', ...murni }), s = h('p', { class: 'salah', role: 'alert' }), b = h('button', { class: 'utama', type: 'submit' }, 'Masuk');
+  const lihat = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => { const x = k.type === 'password'; k.type = x ? 'text' : 'password'; lihat.textContent = x ? 'Sembunyikan' : 'Lihat'; lihat.setAttribute('aria-pressed', String(x)); } }, 'Lihat');
+  gambar(h('form', { class: 'masuk', novalidate: true, onsubmit: async e => { e.preventDefault(); if (!k.value.trim()) { s.textContent = 'Tulis kata sandinya dulu.'; return k.focus(); } b.disabled = true; s.textContent = '';
+      try { terima(await kirim('masukSandi', { email: username, sandi: k.value })); } catch (x) { s.textContent = x.message; b.disabled = false; } } },
+    h('h1', {}, 'Masukkan kata sandi'), h('p', { style: 'margin-top:10px' }, 'Username: ' + username.toLowerCase()), h('input', { type: 'text', autocomplete: 'username', value: username.toLowerCase(), hidden: true }),
+    h('label', { for: 'sandi' }, 'Kata sandi'), h('div', { class: 'sandi' }, k, lihat), b, s,
+    h('p', { class: 'dim', style: 'margin-top:14px' }, 'Lupa kata sandi? Minta Ayah atau Bunda membuat yang baru di akun wali.'), h('button', { type: 'button', style: 'margin-top:12px', onclick: () => layarMasuk() }, 'Ganti username')));
+  k.focus();
+}
+/* wali (atau musyrif) membuatkan kata sandi untuk murid yang tidak punya email */
+const namaAnak = () => aku.peran === 'wali' ? aku.murid : muridBuka.nama;
+function kotakAkun(atas) {
+  const a = d.akun; if (!a || atas !== (!a.ada && aku.peran === 'wali')) return null;
+  return h('section', { class: atas ? 'kartu' : 'bag' }, h('h2', {}, atas ? 'Buat kata sandi untuk ' + namaAnak() : 'Akun ' + namaAnak()),
+    h('p', { class: 'dim', style: 'margin:6px 0 12px' }, 'Username: ' + a.username + '. ' + (a.ada ? 'Kata sandi sudah dibuat.' : 'Ia baru bisa masuk ke jurnalnya setelah kata sandi dibuat.')), h('button', { class: atas ? 'utama' : '', onclick: () => { layarBuatSandi(a); scrollTo(0, 0); } }, a.ada ? 'Ganti kata sandi' : 'Buat kata sandi'));
+}
+function layarBuatSandi(a) {
+  const nama = namaAnak(), kembali = h('button', { onclick: () => buka().then(() => scrollTo(0, 0)) }, 'Kembali');
+  const k = h('input', { type: 'text', id: 'baru', autocomplete: 'off', ...murni }), s = h('p', { class: 'salah', role: 'alert' }), b = h('button', { class: 'utama penuh', type: 'submit', style: 'margin-top:16px' }, 'Simpan kata sandi');
+  gambar(kepala('Kata sandi', nama + ' · username ' + a.username, kembali), h('form', { novalidate: true, style: 'margin-top:20px', onsubmit: async e => { e.preventDefault(); b.disabled = true; s.textContent = ''; const isi = k.value.trim();
+      try { await kirim('aturSandi', { sandi: isi }); } catch (x) { s.textContent = x.message; b.disabled = false; return; }
+      gambar(kepala('Kata sandi', nama, kembali), h('section', { class: 'bag', style: 'margin-top:20px' }, h('h2', {}, 'Berikan ini kepada ' + nama), h('div', { class: 'baris', style: 'margin-top:8px' }, h('span', {}, 'Username'), h('span', {}, a.username)), h('div', { class: 'baris' }, h('span', {}, 'Kata sandi'), h('span', { class: 'utuh' }, isi)),
+        h('p', { class: 'dim', style: 'margin-top:12px' }, 'Setelah halaman ini ditutup, kata sandinya tidak bisa dilihat lagi. Bila lupa, buat yang baru di sini.'))); scrollTo(0, 0); } },
+    h('label', { for: 'baru' }, a.ada ? 'Kata sandi baru' : 'Kata sandi'), k, h('p', { class: 'dim', style: 'margin-top:8px' }, 'Isinya bebas, paling sedikit 6 karakter. Boleh huruf saja, angka saja, atau memakai spasi. Hindari nama anak dan yang mudah ditebak. Dua kata yang tidak berhubungan sudah cukup aman.'),
+    a.ada && h('p', { class: 'dim', style: 'margin-top:8px' }, 'Setelah diganti, ' + nama + ' perlu masuk lagi dengan kata sandi baru.'), b, s));
   k.focus();
 }
 let akun = '';
@@ -1315,7 +1441,7 @@ function layarProfil() {
 }
 async function tanyaKeluar() {
   await bilas();
-  gambar(h('div', { class: 'masuk' }, h('h1', {}, 'Keluar dari akun ini?'), h('p', { style: 'margin-top:12px' }, 'Isian jurnal tetap tersimpan. Untuk masuk lagi, cukup tulis email yang sama dan masukkan kode baru.'),
+  gambar(h('div', { class: 'masuk' }, h('h1', {}, 'Keluar dari akun ini?'), h('p', { style: 'margin-top:12px' }, 'Isian jurnal tetap tersimpan. Untuk masuk lagi, ' + (akun && !akun.includes('@') ? 'tulis username dan kata sandimu.' : 'cukup tulis email yang sama dan masukkan kode baru.')),
     h('button', { class: 'utama', onclick: () => prof.length > 1 ? layarProfil() : prof.length ? pilih(prof[0]) : layarProfil() }, 'Batal'), h('button', { style: 'width:100%;margin-top:10px', onclick: keluar }, 'Keluar')));
   scrollTo(0, 0);
 }
@@ -1428,7 +1554,7 @@ async function layarBaca() {
   const isian = h('textarea', { id: 'catatan', maxlength: '600', value: (wali ? w.wali_catatan : w.musyrif_tanggapan) || '', placeholder: wali ? 'Contoh: kamu berwudhu sebelum adzan.' : 'Satu atau dua kalimat.' });
   const b = h('button', { class: 'utama', style: 'margin-top:14px', onclick: async () => { b.disabled = true; kabar('Menyimpan…', true);
     try { await kirim('simpanPekan', { pekan, isi: wali ? { wali_catatan: isian.value } : { musyrif_tanggapan: isian.value } }); await buka(); kabar('Tersimpan'); } catch (e) { gagal(e); b.disabled = false; } } }, wali ? (w.wali_paraf ? 'Perbarui paraf' : 'Simpan dan beri paraf') : 'Simpan tanggapan');
-  gambar(kepala(nama, wali ? 'Pendampingan wali' : 'Laporan murid', !wali && h('button', { onclick: semuaMurid }, 'Semua murid')), tabAnak(), pilihPekan(),
+  gambar(kepala(nama, wali ? 'Pendampingan wali' : 'Laporan murid', !wali && h('button', { onclick: semuaMurid }, 'Semua murid')), tabAnak(), kotakAkun(true), pilihPekan(),
     h('section', { class: 'bag' }, h('h2', {}, 'Catatan harian'), tabelPekan()),
     bacaPekan('tilawah'),
     h('section', { class: 'bag' }, h('h2', {}, 'Yang dilatih'), h('p', { style: 'margin-top:8px' }, 'Setelah ' + p.adab_setelah + ', ' + p.adab_aku + '.'),
@@ -1440,7 +1566,8 @@ async function layarBaca() {
       wali && w.wali_paraf && h('p', { class: 'dim', style: 'margin-top:10px' }, 'Terakhir diparaf ' + w.wali_paraf)),
     wali && w.musyrif_tanggapan && h('section', { class: 'bag' }, h('h2', {}, 'Tanggapan musyrif'), h('blockquote', {}, w.musyrif_tanggapan)),
     kem.length > 0 && h('section', { class: 'bag' }, h('h2', {}, 'Perkembangan'), h('p', { class: 'dim' }, 'Jumlah hari adab dikerjakan tanpa diingatkan, dan jumlah shalat dari 35 kali sepekan. Untuk peninjauan, bukan nilai.'),
-      h('table', {}, h('thead', {}, h('tr', {}, ['Materi', 'Hari diisi', 'Adab', 'Shalat', 'Berjamaah'].map(x => h('th', {}, x)))), h('tbody', {}, kem.map(x => h('tr', {}, h('td', {}, x.materi), [x.hari, x.adab, x.shalat, x.jamaah].map(n => h('td', {}, String(n)))))))));
+      h('table', {}, h('thead', {}, h('tr', {}, ['Materi', 'Hari diisi', 'Adab', 'Shalat', 'Berjamaah'].map(x => h('th', {}, x)))), h('tbody', {}, kem.map(x => h('tr', {}, h('td', {}, x.materi), [x.hari, x.adab, x.shalat, x.jamaah].map(n => h('td', {}, String(n)))))))),
+    kotakAkun(false));
 }
 function layarMusyrif() {
   gambar(kepala('Laporan pekan', aku.nama + ' · musyrif'), tabMusyrif(), pilihPekan(),
@@ -1825,7 +1952,7 @@ function layarBacaSQ() {
   const isian = h('textarea', { id: 'catatan', maxlength: '600', value: (wali ? w.wali_catatan : w.musyrif_tanggapan) || '', placeholder: wali ? 'Contoh: kamu mengulang hafalan sebelum diminta.' : 'Satu atau dua kalimat.' });
   const b = h('button', { class: 'utama', style: 'margin-top:14px', onclick: async () => { b.disabled = true; kabar('Menyimpan…', true);
     try { await kirim('simpanPekan', { pekan, isi: wali ? { wali_catatan: isian.value } : { musyrif_tanggapan: isian.value } }); await buka(); kabar('Tersimpan'); } catch (e) { gagal(e); b.disabled = false; } } }, wali ? (w.wali_paraf ? 'Perbarui paraf' : 'Simpan dan beri paraf') : 'Simpan tanggapan');
-  gambar(kepalaAnak(), tabAnak(), pilihPekan(),
+  gambar(kepalaAnak(), tabAnak(), kotakAkun(true), pilihPekan(),
     h('section', { class: 'bag' }, h('h2', {}, 'Catatan harian'), tabelPekan([...butirQuran().map(([k, n]) => [k, n]), ...(tahfidzKah() ? [['murajaah', 'Murajaah']] : []), ...(d.sq.level !== 'P' ? [['tilawah', 'Tilawah']] : []), ['adab', 'Aksi'], ...SHALAT.map(k => [k, besar(k)]), ...(rm ? [['puasa', 'Puasa']] : [])])),
     tahfidzKah() && bacaPekan('murajaah'), d.sq.level !== 'P' && bacaPekan('tilawah'),
     d.sq.aksi && h('section', { class: 'bag' }, h('h2', {}, 'Aksi yang dilatih'), h('p', { style: 'margin-top:8px' }, arab(d.sq.aksi))),
@@ -1833,7 +1960,8 @@ function layarBacaSQ() {
     h('section', { class: 'bag' }, h('h2', {}, 'Cerita aksi'), kutip('Yang sudah dilakukan', w.cerita_mudah), kutip('Halangan dan rencananya', w.cerita_halangan)),
     !wali && h('section', { class: 'bag' }, h('h2', {}, 'Catatan wali'), h('p', { class: 'dim' }, w.wali_paraf ? 'Diparaf ' + w.wali_paraf + '.' : 'Belum diparaf.'), w.wali_catatan && h('blockquote', {}, w.wali_catatan)),
     h('section', { class: 'bag' }, h('h2', {}, wali ? 'Catatan wali' : 'Tanggapan musyrif'), h('label', { for: 'catatan' }, wali ? 'Satu usaha anak yang terlihat pekan ini' : 'Tanggapan untuk murid'), isian, b, wali && w.wali_paraf && h('p', { class: 'dim', style: 'margin-top:10px' }, 'Terakhir diparaf ' + w.wali_paraf)),
-    wali && w.musyrif_tanggapan && h('section', { class: 'bag' }, h('h2', {}, 'Tanggapan musyrif'), h('blockquote', {}, w.musyrif_tanggapan)));
+    wali && w.musyrif_tanggapan && h('section', { class: 'bag' }, h('h2', {}, 'Tanggapan musyrif'), h('blockquote', {}, w.musyrif_tanggapan)),
+    kotakAkun(false));
 }
 
 /* musyrif */
