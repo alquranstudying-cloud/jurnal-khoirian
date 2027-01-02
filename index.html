@@ -477,6 +477,8 @@ async function layarTugas() {
   kabar('');
 }
 const REKAM = ['suara', 'video'], letak = t => t.materi === 'contoh' ? 'Contoh tugas suara' : 'Materi ' + t.materi + ' · Pertemuan ' + t.ke + (t.bagian ? ' · ' + t.bagian : '');
+/* level kognitif soal; kosong bila server belum mengirimnya */
+const KOGNITIF = ['', 'Mengingat', 'Memahami', 'Menerapkan', 'Menganalisis', 'Mengevaluasi', 'Mencipta'], lvl = q => q.l ? ' · L' + q.l + ' ' + KOGNITIF[q.l] : '';
 const arabKah = s => (s.match(/[\u0621-\u064A]/g) || []).length > 1;
 function layarSoal(t) {
   belumKirim = false;
@@ -490,7 +492,7 @@ function layarSoal(t) {
   const cek = () => { b.disabled = !t.soal.some(baru); };
   gambar(kepala(t.judul, letak(t), h('button', { onclick: () => { tugasBuka = null; layarTugas().then(() => scrollTo(0, 0)); } }, 'Kembali')),
     t.keadaan === 'Perlu diulang' && h('p', { class: 'jelas', style: 'margin-top:16px' }, 'Ada soal yang perlu diulang. Baca catatan musyrif, lalu perbaiki soal itu saja.'),
-    t.soal.map((q, i) => h('section', { class: 'soal' }, h('div', { class: 'no' }, h('span', {}, 'Soal ' + (i + 1) + ' dari ' + t.soal.length), q.hasil && cap(NAMA[q.hasil], q.hasil === 'paham')),
+    t.soal.map((q, i) => h('section', { class: 'soal' }, h('div', { class: 'no' }, h('span', {}, 'Soal ' + (i + 1) + ' dari ' + t.soal.length + lvl(q)), q.hasil && cap(NAMA[q.hasil], q.hasil === 'paham')),
       h('p', { class: 'tanya', id: 's' + i }, arab(q.t)), q.ket && h('p', { class: 'dim', style: 'margin-bottom:12px' }, q.ket),
       REKAM.includes(q.j) ? [q.baca && h('div', { class: 'baca' }, q.baca.map(([a, n]) => h('div', {}, h('bdi', { class: 'ar', dir: 'rtl', lang: 'ar' }, a), h('p', {}, n)))), perekam(t, q, i)]
         : [q.j === 'arab' && h('p', { class: 'wajib-ar' }, 'Jawab dengan bahasa Arab'),
@@ -589,7 +591,7 @@ async function layarMateri() {
     !daftar.some(t => t.buka) && h('p', { class: 'kartu' }, 'Belum ada tugas yang dibuka.'),
     daftar.filter(t => t.buka).reverse().map(t => h('details', { class: 'kartu' }, h('summary', { style: 'cursor:pointer' }, h('b', {}, t.judul), h('p', { class: 'dim', style: 'margin:4px 0 8px' }, letak(t)), cap(t.keadaan, t.keadaan === 'Sudah dipahami')),
       h('p', { style: 'margin:14px 0 4px' }, 'Tujuan: ' + t.tujuan + '.'),
-      t.soal.map((q, i) => h('div', { class: 'soal', style: 'padding:14px 0' }, h('div', { class: 'no' }, h('span', {}, 'Soal ' + (i + 1)), cap(NAMA[q.hasil], q.hasil === 'paham')), h('p', {}, arab(q.t)),
+      t.soal.map((q, i) => h('div', { class: 'soal', style: 'padding:14px 0' }, h('div', { class: 'no' }, h('span', {}, 'Soal ' + (i + 1) + lvl(q)), cap(NAMA[q.hasil], q.hasil === 'paham')), h('p', {}, arab(q.t)),
         q.jawab && h('blockquote', {}, arab(q.jawab)), !REKAM.includes(q.j) && q.berkas && h('div', { style: 'margin-top:10px' }, lihatFoto(t.id, i)),
         ['suara', 'video'].includes(q.j) && q.hasil && h('div', { style: 'margin-top:10px' }, putarDari(t.id, i, q.j === 'video')),
         q.catatan && [h('label', {}, 'Catatan musyrif'), h('blockquote', { style: 'margin-top:0' }, q.catatan)]))))));
@@ -651,7 +653,7 @@ async function layarPeriksa() {
           const isi = () => pil.replaceChildren(...[['ulang', 'Perlu diulang'], ['paham', 'Sudah dipahami']].map(([k, n]) => h('button', { type: 'button', 'aria-pressed': String((hasil[y.no] || {}).hasil === k), onclick: () => set(y, k) }, n)));
           if (y.j !== 'pribadi') { segar.push(isi); isi(); }
           const med = y.berkas && h('button', { type: 'button', style: 'margin-top:10px', onclick: atas(x, async () => { kabar('Memuat…', true); const r = await kirim('ambilRekaman', { id: x.id, no: y.no }), bl = dari64(r.data, r.mime); med.replaceWith(r.mime.startsWith('image') ? h('img', { class: 'tulisan', alt: 'Foto tulisan murid', src: URL.createObjectURL(bl) }) : pemutar(bl, r.mime.startsWith('video'))); kabar(''); }) }, y.j === 'video' ? 'Putar video' : y.j === 'suara' ? 'Putar rekaman' : 'Lihat foto tulisan');
-          return h('div', { class: 'soal' }, h('p', { class: 'dim' }, 'Soal ' + (y.no + 1) + (y.j === 'pribadi' ? ' · pribadi, tidak dinilai benar atau salah' : '')), h('p', { class: 'tanya', style: 'margin:4px 0 0' }, arab(y.t)), y.jawab && h('blockquote', {}, arab(y.jawab)), med, y.b && h('p', { class: 'dim', style: 'margin-top:8px' }, 'Panduan: ', arab(y.b)), y.j !== 'pribadi' && pil, c); }),
+          return h('div', { class: 'soal' }, h('p', { class: 'dim' }, 'Soal ' + (y.no + 1) + lvl(y) + (y.j === 'pribadi' ? ' · pribadi, tidak dinilai benar atau salah' : '')), h('p', { class: 'tanya', style: 'margin:4px 0 0' }, arab(y.t)), y.jawab && h('blockquote', {}, arab(y.jawab)), med, y.b && h('p', { class: 'dim', style: 'margin-top:8px' }, 'Panduan: ', arab(y.b)), y.j !== 'pribadi' && pil, c); }),
         h('div', { class: 'dua', style: 'margin-top:16px' }, dinilai.length > 1 ? h('button', { type: 'button', onclick: () => dinilai.forEach(y => set(y, 'paham')) }, 'Semua dipahami') : h('span', {}), s));
       return w; })));
 }
